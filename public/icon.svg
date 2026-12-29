@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0E2922" />
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#E9C985" stroke-width="14" stroke-dasharray="168 38" stroke-linecap="round" opacity="0.92" />
+  <!-- Compass points -->
+  <polygon points="256,64 240,104 272,104" fill="#E9C985" />
+  <polygon points="256,448 240,408 272,408" fill="#E9C985" />
+  <polygon points="64,256 104,240 104,272" fill="#E9C985" />
+  <polygon points="448,256 408,240 408,272" fill="#E9C985" />
+  <!-- Hoi An silk lantern -->
+  <rect x="224" y="138" width="64" height="18" rx="6" fill="#E9C985" />
+  <path d="M224 156 C158 178 158 292 224 344 L288 344 C354 292 354 178 288 156 Z" fill="#F6DC9D" />
+  <path d="M256 156 C214 186 214 296 256 344 M256 156 C298 186 298 296 256 344" fill="none" stroke="#0E2922" stroke-width="10" />
+  <line x1="256" y1="156" x2="256" y2="344" stroke="#0E2922" stroke-width="8" />
+  <rect x="228" y="344" width="56" height="16" rx="5" fill="#E9C985" />
+  <line x1="256" y1="360" x2="256" y2="394" stroke="#E9C985" stroke-width="10" stroke-linecap="round" />
+</svg>

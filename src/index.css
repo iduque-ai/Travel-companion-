@@ -1,0 +1,220 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Plus Jakarta Sans", "Be Vietnam Pro", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Be Vietnam Pro", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: #F6F7F4;
+  --color-surface: #FFFFFF;
+  --color-ink: #10231F;
+  --color-ink-muted: #4C615B;
+  --color-hairline: #DFE5E1;
+  --color-jade: #0E5E4D;
+  --color-jade-soft: #E9F3EF;
+  --color-gold: #C88A22;
+  --color-crimson: #C2272D;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-feature-settings: "kern" 1, "liga" 1;
+  line-height: 1.5;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.card-editorial {
+  background-color: #FFFFFF;
+  border: 1px solid #DFE5E1;
+  box-shadow: 0 1px 2px rgba(16, 35, 31, 0.03), 0 8px 24px -16px rgba(16, 35, 31, 0.12);
+}
+
+/* ==========================================================================
+   OLED LACQUER NIGHT MODE (Cohesive dark jade palette across all views)
+   ========================================================================== */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark .card-editorial {
+  background-color: #10201C;
+  border-color: #223933;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 28px -18px rgba(0, 0, 0, 0.65);
+}
+
+/* Seamless dark-mode surface elevation for views without explicit dark: overrides */
+html.dark :is(.bg-white, .bg-\[\#FFFFFF\], .bg-\[\#FAFBF9\]):not([class*="dark:bg-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  background-color: #10201C;
+}
+
+html.dark :is(.bg-\[\#F6F7F4\], .bg-\[\#F4F6F3\], .bg-\[\#F6F8F6\]):not([class*="dark:bg-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  background-color: #0B1714;
+}
+
+html.dark :is(.bg-\[\#E9ECE8\], .bg-\[\#E8ECE9\], .bg-\[\#EBEEEB\]):not([class*="dark:bg-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  background-color: #162924;
+}
+
+html.dark :is(.bg-\[\#E9F3EF\], .bg-\[\#EAF5F1\], .bg-\[\#DCEEE8\]):not([class*="dark:bg-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  background-color: #142D26;
+}
+
+html.dark :is(.bg-\[\#FDF2F2\]):not([class*="dark:bg-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  background-color: #2B1417;
+}
+
+/* Night-mode typography contrast */
+html.dark :is(.text-\[\#10231F\], .text-\[\#11221E\], .text-\[\#0B1714\]):not([class*="dark:text-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  color: #ECF4F1;
+}
+
+html.dark :is(.text-\[\#4C615B\], .text-\[\#4E635D\], .text-\[\#5A6E67\], .text-\[\#5E726B\], .text-\[\#6B7E78\]):not([class*="dark:text-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  color: #9BB2AA;
+}
+
+html.dark :is(.text-\[\#0E5E4D\], .text-\[\#0F6251\]):not([class*="dark:text-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  color: #5CE1B8;
+}
+
+html.dark :is(.text-\[\#991B1B\], .text-\[\#8F1D22\], .text-\[\#C2272D\]):not([class*="dark:text-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  color: #FCA5A5;
+}
+
+/* Night-mode hairlines and dividers */
+html.dark :is(.border-\[\#DFE5E1\], .border-\[\#D7DFDA\], .border-\[\#E3E8E5\], .border-\[\#E6EBE7\], .border-\[\#EBEEEB\], .border-\[\#CBE0D7\], .border-\[\#CBE4DB\]):not([class*="dark:border-"]):not([data-force-light="true"]):not([data-force-light="true"] *) {
+  border-color: #223933;
+}
+
+html.dark :is(.divide-\[\#E3E8E5\], .divide-\[\#EBEEEB\], .divide-\[\#DFE5E1\]) > :not([hidden]) ~ :not([hidden]) {
+  border-color: #223933;
+}
+
+html.dark :is(.border-\[\#F5C6C8\]):not([class*="dark:border-"]) {
+  border-color: #5B2328;
+}
+
+/* Subtle night scrollbar */
+html.dark ::-webkit-scrollbar-thumb {
+  background: rgba(236, 244, 241, 0.2);
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 244, 241, 0.36);
+}
+
+@keyframes slideDrawerLeft {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes fadeInOverlay {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-slide-drawer {
+  animation: slideDrawerLeft 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-fade-overlay {
+  animation: fadeInOverlay 0.16s ease-out forwards;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.18s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-drawer,
+  .animate-fade-overlay,
+  .animate-fade-in {
+    animation: none;
+  }
+}
+
+/* Visible accessible keyboard focus */
+:focus-visible {
+  outline: 2px solid #0F6251;
+  outline-offset: 2px;
+}
+
+html.dark :focus-visible {
+  outline-color: #5CE1B8;
+}
+
+/* Prevent iOS Safari / Android auto-zoom when focusing form inputs */
+@media screen and (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Optimize touch interactions and prevent double-tap zoom delay */
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+/* Tabular figures for stable currency, prices and clock rendering */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide scrollbars for clean horizontal bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(17, 34, 30, 0.18);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 34, 30, 0.34);
+}
