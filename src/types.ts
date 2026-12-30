@@ -54,6 +54,9 @@ export interface RestaurantItem {
   badgeLabel?: string;
   imageUrl?: string;
   source?: 'google_live' | 'offline_curated';
+  isOpenNow?: boolean;
+  websiteUri?: string;
+  primaryTypeLabel?: string;
   menuData?: RestaurantMenuData;
 }
 
@@ -76,6 +79,9 @@ export interface ExtractedDishItem {
   nameEs?: string;
   priceVnd: number;
   notes?: string;
+  category?: RestaurantMenuItem['category'];
+  isSignature?: boolean;
+  dietary?: string[];
 }
 
 export interface RestaurantReviewPhoto {
@@ -103,17 +109,33 @@ export interface RestaurantReviewItem {
   profilePhotoUrl?: string;
 }
 
+export type RestaurantMenuStatus =
+  | 'verified_online'
+  | 'from_reviews'
+  | 'from_photo'
+  | 'curated'
+  | 'not_found';
+
+export interface RestaurantMenuSourceLink {
+  title?: string;
+  url: string;
+}
+
 export interface RestaurantMenuData {
   restaurantId: string;
   restaurantName: string;
   restaurantNameVi?: string;
-  currencyBase: 'VND';
+  currencyBase: string;
   items: RestaurantMenuItem[];
   photos: RestaurantReviewPhoto[];
   recentReviews?: RestaurantReviewItem[];
   googleRating?: number;
   googleReviewsCount?: number;
   tipsForOrdering?: string[];
+  summaryEs?: string;
+  websiteUri?: string;
+  sources?: RestaurantMenuSourceLink[];
+  menuStatus?: RestaurantMenuStatus;
   lastUpdated?: string;
   source: 'google_places_live' | 'curated_database' | 'ai_extracted' | 'google_grounding_live';
 }
@@ -229,6 +251,8 @@ export interface ItineraryPlan {
   days: ItineraryDay[];
 }
 
+export type AllergySeverity = 'severe' | 'intolerance' | 'diet';
+
 export interface AllergyCardData {
   id: string;
   title: string;
@@ -240,6 +264,18 @@ export interface AllergyCardData {
   conditions: string[];
   createdAt: number;
   personName?: string;
+  severity?: AllergySeverity;
+  crossContamination?: boolean;
+  carriesEpiPen?: boolean;
+  hiddenTraps?: string[];
+  englishBackup?: string;
+  countryCode?: string;
+  languageCode?: string;
+  languageNameEs?: string;
+  waiterQuestionLocal?: string;
+  waiterYesLocal?: string;
+  waiterNoLocal?: string;
+  source?: 'gemini_ai' | 'translated' | 'fallback';
 }
 
 export interface FreeTourStop {

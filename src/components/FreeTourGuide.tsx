@@ -36,7 +36,7 @@ import {
 import { FreeTourData, PointOfInterest, TourChatMessage } from '../types';
 import { CURATED_CLIENT_TOURS, findClientCuratedTour } from '../data/curatedTours';
 import { EditorialBanner } from './EditorialBanner';
-import { EDITORIAL_IMAGES } from '../utils/editorialImages';
+import { useCountryEditorialPhotos } from '../utils/editorialImages';
 import {
   getSavedFreeTours,
   saveFreeTour,
@@ -54,6 +54,11 @@ import {
   GlobalSpeakingState,
 } from '../utils/speechSynthesis';
 import { CountryProfile } from '../data/countries';
+import {
+  dedupeLandmarkNames,
+  findNearestCityInCountry,
+  formatLocalCurrency,
+} from '../utils/countryUtils';
 import { AudioWaveIndicator } from './AudioWaveIndicator';
 import { InteractiveOpenStreetMap } from './InteractiveOpenStreetMap';
 import {
@@ -154,6 +159,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
   const guideName = selectedCountry.language.guideName || 'Guía local';
   const guideInitial = guideName.trim().charAt(0).toUpperCase() || 'G';
   const greeting = selectedCountry.language.greeting || 'Hola';
+  const countryPhotos = useCountryEditorialPhotos(selectedCountry, isOnline);
 
   const activeCities = useMemo(() => {
     if (selectedCountry.isVietnamLegacy) return POPULAR_CITIES;
@@ -654,25 +660,55 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
 
     if (result.success) {
       setGpsDetails(result.data);
-      const { closestPoi, isInsideVietnam, distanceToVietnamKm, distanceToClosestPoiKm } = result.data;
-      setPlaceQuery(closestPoi.nameEs);
-      setSelectedCity(closestPoi.city);
+      if (selectedCountry.isVietnamLegacy) {
+        const { closestPoi, isInsideVietnam, distanceToVietnamKm, distanceToClosestPoiKm } = result.data;
+        setPlaceQuery(closestPoi.nameEs);
+        setSelectedCity(closestPoi.city);
 
-      if (isInsideVietnam) {
-        setGpsNotice(
-          `Ubicación GPS en Vietnam: estás a ~${
-            distanceToClosestPoiKm < 1
-              ? Math.round(distanceToClosestPoiKm * 1000) + ' m'
-              : distanceToClosestPoiKm + ' km'
-          } de ${closestPoi.nameEs}.`
-        );
+        if (isInsideVietnam) {
+          setGpsNotice(
+            `Ubicación GPS en Vietnam: estás a ~${
+              distanceToClosestPoiKm < 1
+                ? Math.round(distanceToClosestPoiKm * 1000) + ' m'
+                : distanceToClosestPoiKm + ' km'
+            } de ${closestPoi.nameEs}.`
+          );
+        } else {
+          setGpsNotice(
+            `Señal GPS detectada a ~${distanceToVietnamKm.toLocaleString()} km de Vietnam. Te hemos situado en ${closestPoi.nameEs} (${closestPoi.city}) para explorar su audioguía.`
+          );
+          setShowGpsHelper(true);
+        }
+        handleGenerateTour(closestPoi.nameEs, closestPoi.city);
       } else {
-        setGpsNotice(
-          `Señal GPS detectada a ~${distanceToVietnamKm.toLocaleString()} km de Vietnam. Te hemos situado en ${closestPoi.nameEs} (${closestPoi.city}) para explorar su audioguía.`
+        const nearest = findNearestCityInCountry(
+          selectedCountry,
+          result.data.coords.latitude,
+          result.data.coords.longitude
         );
-        setShowGpsHelper(true);
+        const targetCity =
+          selectedCountry.cities.find((c) => c.name === nearest.cityName) || selectedCountry.cities[0];
+        const cityName = targetCity?.name || selectedCountry.capital;
+        const firstPoi =
+          selectedCountry.starterPois.find((p) => p.city === cityName)?.nameEs ||
+          targetCity?.sampleLandmarks[0] ||
+          `Centro Histórico de ${cityName}`;
+
+        setPlaceQuery(firstPoi);
+        setSelectedCity(cityName);
+
+        if (nearest.isLikelyInsideCountry) {
+          setGpsNotice(
+            `Ubicación GPS en ${selectedCountry.nameEs}: estás cerca de ${firstPoi} (${cityName}).`
+          );
+        } else {
+          setGpsNotice(
+            `Señal GPS detectada a ~${Math.round(nearest.distanceKm).toLocaleString()} km de ${selectedCountry.nameEs}. Te hemos situado en ${firstPoi} (${cityName}) para explorar su audioguía.`
+          );
+          setShowGpsHelper(true);
+        }
+        handleGenerateTour(firstPoi, cityName);
       }
-      handleGenerateTour(closestPoi.nameEs, closestPoi.city);
     } else {
       setGpsError(result.error);
       setGpsNotice(result.error.message);
@@ -831,11 +867,25 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
     const qLower = questionText.toLowerCase();
 
     if (qLower.includes('comida') || qLower.includes('plato') || qLower.includes('comer') || qLower.includes('probar')) {
+      const fallbackDishLocal = selectedCountry.isVietnamLegacy
+        ? 'Phở o Bún Chả'
+        : selectedCountry.starterDishes[0]?.nameVi || `especialidad típica de ${activeTour.cityName}`;
+      const fallbackDishEs = selectedCountry.isVietnamLegacy
+        ? 'especialidad local'
+        : selectedCountry.starterDishes[0]?.nameEs || 'plato local recomendado';
+      const fallbackPrice = selectedCountry.isVietnamLegacy
+        ? '35.000 ₫ – 55.000 ₫'
+        : formatLocalCurrency(
+            selectedCountry.currency.streetPrices[1]?.amount ||
+              selectedCountry.currency.streetPrices[0]?.amount ||
+              15,
+            selectedCountry
+          );
       localAnswer += `Al terminar la visita te recomiendo pedir ${
-        activeTour.streetFoodReward?.dishNameVi || 'Phở o Bún Chả'
-      } (${activeTour.streetFoodReward?.dishNameEs || 'especialidad local'}). Lo encontrarás en: ${
-        activeTour.streetFoodReward?.whereToFind || 'los puestos cercanos'
-      }, con un precio justo de ${activeTour.streetFoodReward?.priceEstimate || '35.000 ₫ – 55.000 ₫'}.`;
+        activeTour.streetFoodReward?.dishNameVi || fallbackDishLocal
+      } (${activeTour.streetFoodReward?.dishNameEs || fallbackDishEs}). Lo encontrarás en: ${
+        activeTour.streetFoodReward?.whereToFind || 'los puestos y restaurantes cercanos'
+      }, con un precio orientativo de ${activeTour.streetFoodReward?.priceEstimate || fallbackPrice}.`;
     } else if (qLower.includes('foto') || qLower.includes('luz') || qLower.includes('hora')) {
       localAnswer += `El mejor punto fotográfico es ${activeTour.photoSpot.location}. La luz ideal se da en este horario: ${activeTour.photoSpot.bestLight}. Truco de encuadre: ${activeTour.photoSpot.instruction}`;
     } else if (qLower.includes('ropa') || qLower.includes('vestimenta') || qLower.includes('norma') || qLower.includes('timo')) {
@@ -892,34 +942,23 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
     const cityObj = selectedCountry.cities.find((c) => c.name === selectedCity) || selectedCountry.cities[0];
     if (!cityObj) return [];
     const cityPois = selectedCountry.starterPois.filter((p) => p.city === cityObj.name);
-    const items: FreeTourData[] = [];
-    const addedNames = new Set<string>();
-
-    cityPois.forEach((p) => {
-      addedNames.add(p.nameEs.toLowerCase());
-      items.push(createClientFallbackTour(p.nameEs, cityObj.name));
-    });
-
-    cityObj.sampleLandmarks.forEach((lm) => {
-      if (!addedNames.has(lm.toLowerCase())) {
-        addedNames.add(lm.toLowerCase());
-        items.push(createClientFallbackTour(lm, cityObj.name));
-      }
-    });
-
-    return items;
+    const uniqueNames = dedupeLandmarkNames(
+      cityPois.map((p) => p.nameEs),
+      cityObj.sampleLandmarks
+    );
+    return uniqueNames.map((name) => createClientFallbackTour(name, cityObj.name));
   }, [selectedCity, selectedCountry, createClientFallbackTour]);
 
   return (
-    <div className="space-y-6" id="free-tour-container">
+    <div className="space-y-5 text-[#18181B] dark:text-[#F4F4F5]" id="free-tour-container">
       {/* Toast Notification */}
       {toastMessage && (
         <div
           id="free-tour-toast"
-          className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 bg-[#11221E] text-white px-4 py-2.5 rounded-full shadow-lg border border-white/10 text-xs flex items-center gap-2"
+          className="fixed bottom-20 md:bottom-16 right-4 sm:right-6 z-50 bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] px-4 py-2.5 rounded-full shadow-lg border border-black/10 dark:border-white/10 text-xs flex items-center gap-2"
         >
-          <Sparkles className="w-4 h-4 text-[#7BE3C0] shrink-0" />
-          <span>{toastMessage}</span>
+          <Sparkles className="w-4 h-4 text-[#F06469] dark:text-[#E5484D] shrink-0" />
+          <span className="font-medium">{toastMessage}</span>
         </div>
       )}
 
@@ -933,9 +972,9 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 stopAudio();
                 setActiveTour(null);
               }}
-              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-full card-editorial hover:bg-[#E9F3EF] text-[#10231F] text-xs font-semibold transition cursor-pointer whitespace-nowrap self-start"
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] border border-[#ECECF0] dark:border-[#2B2B33] shadow-xs text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition cursor-pointer whitespace-nowrap self-start"
             >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#0E5E4D]" />
+              <ArrowLeft className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
               <span>Cambiar monumento ({selectedCity})</span>
             </button>
 
@@ -946,10 +985,10 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 onClick={handleDetectGps}
                 disabled={isLocatingGps}
                 title="Detectar monumento más cercano mediante GPS"
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full card-editorial hover:bg-[#E9F3EF] text-[#10231F] text-xs font-semibold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] border border-[#ECECF0] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Navigation
-                  className={`w-3.5 h-3.5 ${isLocatingGps ? 'animate-spin text-[#0E5E4D]' : 'text-[#0E5E4D]'}`}
+                  className={`w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] ${isLocatingGps ? 'animate-spin' : ''}`}
                 />
                 <span>{isLocatingGps ? 'Buscando...' : 'Cerca de mí'}</span>
               </button>
@@ -961,21 +1000,25 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 title="Ver audioguías descargadas para acceso sin conexión"
                 className={`min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 border ${
                   showSavedList
-                    ? 'bg-[#10231F] text-white border-[#10231F]'
-                    : 'card-editorial hover:bg-[#E9F3EF] text-[#10231F]'
+                    ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                    : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
                 }`}
               >
-                <Bookmark className={`w-3.5 h-3.5 ${showSavedList ? 'text-[#E9C985]' : 'text-[#0E5E4D]'}`} />
+                <Bookmark
+                  className={`w-3.5 h-3.5 ${
+                    showSavedList ? 'text-[#F06469] dark:text-[#E5484D]' : 'text-[#E5484D] dark:text-[#F06469]'
+                  }`}
+                />
                 <span className="tabular-nums">Guardados ({savedTours.length})</span>
               </button>
             </div>
           </div>
         ) : (
           <EditorialBanner
-            imageSrc={EDITORIAL_IMAGES.hanoiTemple}
+            imageSrc={countryPhotos.tour}
             imageAlt={`Patrimonio cultural y monumentos para explorar con audioguía en ${selectedCountry.nameEs}`}
-            kicker={`Audioguías narradas · ${selectedCountry.flag} ${selectedCity}`}
-            title={<h1>Explora {selectedCountry.nameEs} a tu ritmo</h1>}
+            kicker={`Audioguías · ${selectedCity}`}
+            title={<h1 className="font-display">Explora {selectedCountry.nameEs} a tu ritmo</h1>}
             subtitle="Guiones históricos paso a paso con paradas en el mapa, audio continuo y consejos de guía local"
             compact
             actions={
@@ -986,10 +1029,10 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                   onClick={handleDetectGps}
                   disabled={isLocatingGps}
                   title="Detectar monumento más cercano mediante GPS"
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/14 hover:bg-white/24 backdrop-blur-sm border border-white/25 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] border border-[#E7E7EC] dark:border-[#32323B] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Navigation
-                    className={`w-3.5 h-3.5 ${isLocatingGps ? 'animate-spin text-[#E9C985]' : 'text-[#E9C985]'}`}
+                    className={`w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] ${isLocatingGps ? 'animate-spin' : ''}`}
                   />
                   <span>{isLocatingGps ? 'Buscando...' : 'Cerca de mí'}</span>
                 </button>
@@ -1001,11 +1044,15 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                   title="Ver audioguías descargadas para acceso sin conexión"
                   className={`min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 border ${
                     showSavedList
-                      ? 'bg-[#0E5E4D] text-white border-[#7BE3C0]/50'
-                      : 'bg-white hover:bg-[#E9F3EF] text-[#10231F] border-white shadow-xs'
+                      ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                      : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#E7E7EC] dark:border-[#32323B]'
                   }`}
                 >
-                  <Bookmark className={`w-3.5 h-3.5 ${showSavedList ? 'text-[#E9C985]' : 'text-[#0E5E4D]'}`} />
+                  <Bookmark
+                    className={`w-3.5 h-3.5 ${
+                      showSavedList ? 'text-[#F06469] dark:text-[#E5484D]' : 'text-[#E5484D] dark:text-[#F06469]'
+                    }`}
+                  />
                   <span className="tabular-nums">Guardados ({savedTours.length})</span>
                 </button>
               </>
@@ -1015,21 +1062,21 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
 
         {/* Saved Offline Tours Drawer */}
         {showSavedList && (
-          <div className="bg-white rounded-2xl p-4 border border-[#D7DFDA] space-y-2.5 animate-fade-in">
+          <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-4 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b space-y-2.5 animate-fade-in">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#11221E]">
+              <span className="text-xs font-bold font-display text-[#18181B] dark:text-[#F4F4F5]">
                 Audioguías guardadas sin conexión ({savedTours.length})
               </span>
               <button
                 type="button"
                 onClick={() => setShowSavedList(false)}
-                className="text-xs text-[#4E635D] hover:text-[#11221E] font-medium cursor-pointer"
+                className="text-xs text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] font-medium cursor-pointer"
               >
                 Cerrar
               </button>
             </div>
             {savedTours.length === 0 ? (
-              <p className="text-xs text-[#4E635D] py-2">
+              <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] py-2">
                 Aún no has guardado ninguna audioguía. Pulsa «Guardar» dentro de cualquier monumento para tenerlo disponible sin internet.
               </p>
             ) : (
@@ -1037,7 +1084,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 {savedTours.map((saved) => (
                   <div
                     key={saved.placeName}
-                    className="flex items-center justify-between gap-2 bg-[#F4F6F3] p-3 rounded-xl border border-[#D7DFDA] hover:border-[#0F6251]/50 transition"
+                    className="flex items-center justify-between gap-2 bg-[#FAFAFA] dark:bg-[#232329] p-3 rounded-xl border border-[#ECECF0] dark:border-[#32323B] hover:border-[#E5484D]/50 transition"
                   >
                     <button
                       type="button"
@@ -1053,8 +1100,10 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                       }}
                       className="text-left flex-1 min-w-0 cursor-pointer"
                     >
-                      <div className="text-xs font-bold text-[#11221E] truncate">{saved.placeName}</div>
-                      <div className="text-[11px] text-[#4E635D]">
+                      <div className="text-xs font-bold font-display text-[#18181B] dark:text-[#F4F4F5] truncate">
+                        {saved.placeName}
+                      </div>
+                      <div className="text-[11px] text-[#63636B] dark:text-[#A1A1AA]">
                         {saved.cityName} · {saved.stops.length} paradas · {saved.durationMinutes} min
                       </div>
                     </button>
@@ -1064,7 +1113,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                         const updated = deleteSavedFreeTour(saved.placeName);
                         setSavedTours(updated);
                       }}
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-[#4E635D] hover:text-[#C2272D] hover:bg-[#FDF2F2] transition cursor-pointer"
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-[#71717A] hover:text-[#E5484D] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] transition cursor-pointer"
                       title="Eliminar de guardados"
                       aria-label={`Eliminar ${saved.placeName}`}
                     >
@@ -1092,8 +1141,8 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                     }}
                     className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 active:scale-95 border ${
                       isSelected
-                        ? 'bg-[#11221E] text-white border-[#11221E]'
-                        : 'bg-white hover:bg-[#E8ECE9] text-[#4E635D] hover:text-[#11221E] border-[#D7DFDA]'
+                        ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                        : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
                     }`}
                   >
                     {cityObj.name}
@@ -1103,9 +1152,9 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
             </div>
 
             {/* Search bar & Load Button */}
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#4E635D] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] absolute left-4 top-1/2 -translate-y-1/2" />
                 <input
                   id="input-tour-place"
                   type="text"
@@ -1116,8 +1165,8 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                       handleGenerateTour();
                     }
                   }}
-                  placeholder={`Buscar cualquier monumento o templo en ${selectedCity}...`}
-                  className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-white border border-[#D7DFDA] rounded-xl text-xs sm:text-sm focus:outline-none focus:border-[#0F6251] text-[#11221E] transition-all placeholder:text-[#7B8E88]"
+                  placeholder={`Buscar monumento o templo en ${selectedCity}...`}
+                  className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-full shadow-xs text-sm focus:outline-none focus:border-[#E5484D] text-[#18181B] dark:text-[#F4F4F5] transition-all placeholder:text-[#9CA3AF]"
                 />
               </div>
 
@@ -1126,17 +1175,18 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 id="btn-start-tour"
                 onClick={() => handleGenerateTour()}
                 disabled={isLoadingTour || !placeQuery.trim()}
-                className="min-h-[44px] w-full sm:w-auto px-5 py-2.5 bg-[#0F6251] hover:bg-[#0B4D3F] text-white font-semibold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-4 sm:px-5 py-2.5 bg-[#E5484D] hover:bg-[#D1383D] text-white font-semibold rounded-full text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
               >
                 {isLoadingTour ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                    <span>Cargando...</span>
+                    <span className="hidden sm:inline">Cargando...</span>
                   </>
                 ) : (
                   <>
-                    <Headphones className="w-4 h-4 text-[#7BE3C0]" />
-                    <span>Cargar audioguía</span>
+                    <Headphones className="w-4 h-4" />
+                    <span className="sm:hidden">Cargar</span>
+                    <span className="hidden sm:inline">Cargar audioguía</span>
                   </>
                 )}
               </button>
@@ -1145,9 +1195,9 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
         )}
 
         {gpsNotice && (
-          <div className="bg-[#EAF5F1] text-[#11221E] px-3.5 py-2.5 rounded-xl text-xs border border-[#CBE4DB] flex items-center justify-between gap-2 flex-wrap">
+          <div className="bg-[#FFF1F2] dark:bg-[#2A1619] text-[#18181B] dark:text-[#F4F4F5] px-4 py-3 rounded-2xl text-xs border border-[#FECDD3] dark:border-[#542228] flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
-              <Info className="w-4 h-4 text-[#0F6251] shrink-0" />
+              <Info className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0" />
               <span>{gpsNotice}</span>
             </div>
             {showGpsHelper && (
@@ -1155,14 +1205,14 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSimulatePosition('hanoi-old-quarter')}
-                  className="px-2.5 py-1 bg-white hover:bg-[#F4F6F3] text-[#0F6251] rounded-full border border-[#CBE4DB] text-[11px] font-semibold cursor-pointer"
+                  className="px-3 py-1 bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#E5484D] dark:text-[#F06469] rounded-full border border-[#FECDD3] dark:border-[#542228] text-[11px] font-semibold cursor-pointer"
                 >
                   Simular Hanói
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSimulatePosition('hoian-ancient-town')}
-                  className="px-2.5 py-1 bg-white hover:bg-[#F4F6F3] text-[#0F6251] rounded-full border border-[#CBE4DB] text-[11px] font-semibold cursor-pointer"
+                  className="px-3 py-1 bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#E5484D] dark:text-[#F06469] rounded-full border border-[#FECDD3] dark:border-[#542228] text-[11px] font-semibold cursor-pointer"
                 >
                   Simular Hội An
                 </button>
@@ -1172,8 +1222,8 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
         )}
 
         {tourError && (
-          <div className="bg-[#FDF2F2] text-[#991B1B] p-3 rounded-xl border border-[#F5C6C8] text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-[#C2272D] shrink-0" />
+          <div className="bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 p-3.5 rounded-2xl border border-rose-200 dark:border-rose-900/50 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#E5484D] shrink-0" />
             <span>{tourError}</span>
           </div>
         )}
@@ -1183,10 +1233,10 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
       {!activeTour && !isLoadingTour && (
         <section className="space-y-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="font-serif font-bold text-lg text-[#11221E]">
+            <h2 className="font-display font-bold text-lg text-[#18181B] dark:text-[#F4F4F5]">
               Imprescindibles en {selectedCity}
             </h2>
-            <span className="text-xs font-mono text-[#4E635D] tabular-nums shrink-0">
+            <span className="text-xs text-[#63636B] dark:text-[#A1A1AA] tabular-nums shrink-0">
               {cityCuratedMonuments.length} disponibles
             </span>
           </div>
@@ -1200,28 +1250,34 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                   setPlaceQuery(tour.placeName);
                   handleGenerateTour(tour.placeName, tour.cityName);
                 }}
-                className="text-left p-5 card-editorial rounded-2xl hover:border-[#0E5E4D]/60 transition-all duration-150 hover:-translate-y-0.5 group flex flex-col justify-between gap-3 cursor-pointer"
+                className="text-left p-5 bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl shadow-card-2b hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] transition-all duration-150 hover:-translate-y-0.5 group flex flex-col justify-between gap-3 cursor-pointer"
               >
                 <div className="space-y-1">
-                  <div className="text-xs text-[#4E635D] flex items-center gap-1.5 tabular-nums font-mono">
-                    <span className="text-[#0F6251] font-semibold">{tour.cityName}</span>
+                  <div className="text-xs text-[#63636B] dark:text-[#A1A1AA] flex items-center gap-1.5 tabular-nums">
+                    <span className="text-[#E5484D] dark:text-[#F06469] font-semibold">
+                      {tour.cityName}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span>{tour.durationMinutes} min</span>
                     <span aria-hidden="true">·</span>
                     <span>{tour.stops.length} paradas</span>
                   </div>
-                  <h4 className="font-serif font-bold text-base sm:text-lg text-[#11221E] group-hover:text-[#0F6251] transition">
+                  <h4 className="font-display font-bold text-base sm:text-lg text-[#18181B] dark:text-[#F4F4F5] group-hover:text-[#E5484D] dark:group-hover:text-[#F06469] transition">
                     {tour.placeName}
                   </h4>
                   {tour.vietnameseName && (
-                    <div className="text-xs font-serif italic text-[#4E635D]">{tour.vietnameseName}</div>
+                    <div className="text-xs italic text-[#63636B] dark:text-[#A1A1AA]">
+                      {tour.vietnameseName}
+                    </div>
                   )}
-                  <p className="text-xs text-[#4E635D] line-clamp-2 pt-1 leading-relaxed">{tour.tagline}</p>
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] line-clamp-2 pt-1 leading-relaxed">
+                    {tour.tagline}
+                  </p>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-[#E3E8E5] text-xs font-semibold text-[#0F6251]">
+                <div className="flex items-center justify-between pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
                   <span>Abrir audioguía</span>
-                  <span className="w-8 h-8 rounded-full bg-[#EAF5F1] group-hover:bg-[#0F6251] text-[#0F6251] group-hover:text-white flex items-center justify-center transition">
+                  <span className="w-8 h-8 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] group-hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] group-hover:text-white flex items-center justify-center transition">
                     <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                   </span>
                 </div>
@@ -1235,16 +1291,16 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
       {isLoadingTour && (
         <div
           id="tour-loading-card"
-          className="bg-white rounded-2xl p-8 border border-[#D7DFDA] text-center space-y-4"
+          className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-8 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b text-center space-y-4"
         >
-          <div className="w-12 h-12 rounded-full bg-[#11221E] text-[#7BE3C0] flex items-center justify-center mx-auto">
+          <div className="w-12 h-12 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center mx-auto">
             <Compass className="w-6 h-6 animate-spin" />
           </div>
           <div className="space-y-2">
-            <h3 className="text-base font-bold text-[#11221E] font-serif">
+            <h3 className="text-base font-bold text-[#18181B] dark:text-[#F4F4F5] font-display">
               Preparando audioguía de {placeQuery} en {selectedCity}...
             </h3>
-            <p className="text-xs text-[#4E635D] max-w-md mx-auto">
+            <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] max-w-md mx-auto">
               Cargando narrativa histórica, paradas geolocalizadas y consejos del guía local.
             </p>
           </div>
@@ -1255,51 +1311,56 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
       {activeTour && !isLoadingTour && (
         <div id="active-tour-view" className="space-y-5 animate-fade-in">
           {/* Unified Tour Card & Pro Audioguide Player Console */}
-          <div className="bg-white rounded-2xl p-4 sm:p-6 border border-[#D7DFDA] space-y-4">
+          <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-4 sm:p-6 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b space-y-4">
             {/* Top row: Clean Unboxed Metadata + Save/Share Actions */}
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 text-xs text-[#4E635D] tabular-nums font-mono">
-                <span className="font-semibold text-[#0F6251]">{activeTour.cityName}</span>
+              <div className="flex items-center gap-2 text-xs text-[#63636B] dark:text-[#A1A1AA] tabular-nums">
+                <span className="font-semibold text-[#E5484D] dark:text-[#F06469]">
+                  {activeTour.cityName}
+                </span>
                 <span aria-hidden="true">·</span>
                 <span>{activeTour.durationMinutes} min</span>
                 <span aria-hidden="true">·</span>
                 <span>{activeTour.stops.length} paradas guiadas</span>
               </div>
 
-              {/* Action Buttons: Map Toggle, Save & Share */}
               <div className="flex items-center gap-1.5 ml-auto">
                 <button
                   type="button"
                   onClick={() => setShowRouteMap((prev) => !prev)}
-                  className={`min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`min-h-[38px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 border ${
                     showRouteMap
-                      ? 'bg-[#11221E] text-white'
-                      : 'bg-[#F4F6F3] hover:bg-[#EAF5F1] text-[#11221E] border border-[#D7DFDA]'
+                      ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                      : 'bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] border-[#E7E7EC] dark:border-[#32323B]'
                   }`}
                 >
-                  <MapIcon className={`w-3.5 h-3.5 ${showRouteMap ? 'text-[#7BE3C0]' : 'text-[#0F6251]'}`} />
-                  <span>{showRouteMap ? 'Ocultar Mapa' : 'Ver Mapa'}</span>
+                  <MapIcon
+                    className={`w-3.5 h-3.5 ${
+                      showRouteMap ? 'text-[#F06469] dark:text-[#E5484D]' : 'text-[#63636B] dark:text-[#A1A1AA]'
+                    }`}
+                  />
+                  <span>{showRouteMap ? 'Ocultar mapa' : 'Ver mapa'}</span>
                 </button>
 
                 <button
                   type="button"
                   id="btn-save-tour-toggle"
                   onClick={handleToggleSaveTour}
-                  className={`min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`min-h-[38px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0 border ${
                     isCurrentTourSaved
-                      ? 'bg-[#0F6251] text-white'
-                      : 'bg-[#F4F6F3] hover:bg-[#EAF5F1] text-[#11221E] border border-[#D7DFDA]'
+                      ? 'bg-[#E5484D] text-white border-[#E5484D]'
+                      : 'bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] border-[#E7E7EC] dark:border-[#32323B]'
                   }`}
                   title={isCurrentTourSaved ? 'Tour guardado sin conexión' : 'Guardar tour'}
                 >
                   {isCurrentTourSaved ? (
                     <>
-                      <BookmarkCheck className="w-3.5 h-3.5 text-[#7BE3C0]" />
+                      <BookmarkCheck className="w-3.5 h-3.5" />
                       <span>Guardado</span>
                     </>
                   ) : (
                     <>
-                      <Bookmark className="w-3.5 h-3.5 text-[#0F6251]" />
+                      <Bookmark className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
                       <span>Guardar</span>
                     </>
                   )}
@@ -1318,7 +1379,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                       showToast('Guía copiada al portapapeles');
                     }
                   }}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center p-2 bg-[#F4F6F3] hover:bg-[#EAF5F1] text-[#4E635D] hover:text-[#11221E] rounded-xl border border-[#D7DFDA] text-xs transition cursor-pointer active:scale-95"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center p-2 bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] rounded-full border border-[#E7E7EC] dark:border-[#32323B] text-xs transition cursor-pointer active:scale-95"
                   title="Copiar guía completa"
                 >
                   <Share2 className="w-3.5 h-3.5" />
@@ -1328,47 +1389,51 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
 
             {/* Place Title & Subtitle */}
             <div>
-              <h2 className="text-xl sm:text-2xl font-serif font-bold text-[#11221E] tracking-tight text-balance">
+              <h2 className="text-xl sm:text-2xl font-display font-bold text-[#18181B] dark:text-[#F4F4F5] tracking-tight text-balance">
                 {activeTour.placeName}
               </h2>
               {activeTour.vietnameseName &&
                 activeTour.vietnameseName.trim().toLowerCase() !==
                   activeTour.placeName.trim().toLowerCase() && (
-                  <div className="flex items-center gap-2 text-xs text-[#4E635D] mt-1 flex-wrap">
-                    <span className="font-serif italic font-medium text-[#11221E]">{activeTour.vietnameseName}</span>
+                  <div className="flex items-center gap-2 text-xs text-[#63636B] dark:text-[#A1A1AA] mt-1 flex-wrap">
+                    <span className="italic font-medium text-[#18181B] dark:text-[#F4F4F5]">
+                      {activeTour.vietnameseName}
+                    </span>
                     <button
                       type="button"
                       onClick={() => speakLocalTerm(activeTour.vietnameseName || '')}
                       title={`Escuchar pronunciación nativa en ${selectedCountry.language.nameEs.toLowerCase()}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#EAF5F1] hover:bg-[#0F6251] text-[#0F6251] hover:text-white border border-[#CBE4DB] text-[11px] font-semibold transition cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white border border-[#FECDD3] dark:border-[#542228] text-[11px] font-semibold transition cursor-pointer"
                     >
                       <Volume2 className="w-3 h-3" />
                       <span>Pronunciar en {selectedCountry.language.nameEs.toLowerCase()}</span>
                     </button>
                   </div>
                 )}
-              <p className="text-[#4E635D] text-xs sm:text-sm mt-1.5 leading-relaxed">{activeTour.tagline}</p>
+              <p className="text-[#52525B] dark:text-[#A1A1AA] text-xs sm:text-sm mt-1.5 leading-relaxed">
+                {activeTour.tagline}
+              </p>
             </div>
 
             {/* AUDIO CONSOLE WITH INTERACTIVE PROGRESS BAR, +/-10s SEEK & AUTO-ADVANCE */}
-            <div className="relative overflow-hidden bg-[#11221E] text-white rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="relative overflow-hidden bg-[#18181B] dark:bg-[#111113] border border-[#27272A] dark:border-[#2B2B33] text-white rounded-2xl p-5 sm:p-6 space-y-4">
               {/* Top Track Header & Auto-Advance Toggle */}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-3 min-w-0">
                   <div
-                    className={`w-9 h-9 rounded-full flex items-center justify-center font-mono font-bold text-xs shrink-0 tabular-nums transition ${
+                    className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs shrink-0 tabular-nums transition ${
                       isTourAudioActive && !speechState.isPaused
-                        ? 'bg-[#0F6251] text-white'
-                        : 'bg-white/12 text-[#7BE3C0] border border-white/15'
+                        ? 'bg-[#E5484D] text-white'
+                        : 'bg-white/10 text-[#F4F4F5] border border-white/15'
                     }`}
                   >
                     {currentActiveTrack?.index === 0 ? 'In' : `#${currentActiveTrack?.index || 1}`}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[11px] text-[#9BB4AC] font-medium tabular-nums">
+                    <div className="text-[11px] text-[#A1A1AA] font-medium tabular-nums">
                       Pista {(currentActiveTrack?.index ?? 0) + 1} de {tourTracks.length}
                     </div>
-                    <div className="text-sm sm:text-base font-serif font-bold text-white truncate">
+                    <div className="text-sm sm:text-base font-display font-bold text-white truncate">
                       {currentActiveTrack?.label || `Introducción: ${activeTour.placeName}`}
                     </div>
                   </div>
@@ -1379,7 +1444,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                     <AudioWaveIndicator
                       isPlaying={!speechState.isPaused}
                       size="sm"
-                      colorClass="text-[#7BE3C0]"
+                      colorClass="text-[#F06469]"
                     />
                   )}
                   <button
@@ -1396,8 +1461,8 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                     title="Reproducir automáticamente la siguiente parada al terminar cada pista"
                     className={`min-h-[36px] px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 border transition cursor-pointer whitespace-nowrap shrink-0 ${
                       autoAdvance
-                        ? 'bg-[#7BE3C0]/15 text-[#7BE3C0] border-[#7BE3C0]/35'
-                        : 'bg-white/[0.06] text-[#9BB4AC] border-white/10 hover:text-white'
+                        ? 'bg-[#E5484D]/20 text-[#FCA5A5] border-[#E5484D]/40'
+                        : 'bg-white/[0.06] text-[#A1A1AA] border-white/10 hover:text-white'
                     }`}
                   >
                     <Repeat className="w-3.5 h-3.5" />
@@ -1420,9 +1485,9 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                     const val = parseFloat(e.target.value);
                     seekSpeech(val);
                   }}
-                  className="w-full h-1.5 bg-white/15 rounded-full appearance-none cursor-pointer accent-[#7BE3C0] disabled:opacity-45"
+                  className="w-full h-1.5 bg-white/15 rounded-full appearance-none cursor-pointer accent-[#E5484D] disabled:opacity-45"
                 />
-                <div className="flex items-center justify-between text-[11px] text-[#9BB4AC] font-mono tabular-nums">
+                <div className="flex items-center justify-between text-[11px] text-[#A1A1AA] tabular-nums">
                   <span>{isTourAudioActive ? formatTime(speechState.currentTime) : '0:00'}</span>
                   <span>
                     {isTourAudioActive && speechState.duration > 0
@@ -1435,43 +1500,40 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
               {/* Circular Transport Controls */}
               <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {/* Previous Track */}
                   <button
                     type="button"
                     onClick={() => playTrackByIndex(Math.max(0, activeTrackIndex - 1))}
                     disabled={activeTrackIndex <= 0}
                     title="Pista anterior"
-                    className="w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white disabled:opacity-30 transition cursor-pointer"
+                    className="w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-white disabled:opacity-30 transition cursor-pointer"
                   >
                     <SkipBack className="w-4 h-4" />
                   </button>
 
-                  {/* -10 Seconds */}
                   <button
                     type="button"
                     onClick={() => handleSkipSeconds(-10)}
                     disabled={!isTourAudioActive}
                     title="Retroceder 10 segundos"
-                    className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-[#D9E6E2] text-xs font-mono font-semibold tabular-nums disabled:opacity-30 transition cursor-pointer"
+                    className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-[#E4E4E7] text-xs font-semibold tabular-nums disabled:opacity-30 transition cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>10</span>
                   </button>
 
-                  {/* Primary Focal Play / Pause Capsule Orb */}
                   <button
                     type="button"
                     id="btn-toggle-audio-guide"
                     onClick={() => playTrackByIndex(activeTrackIndex)}
-                    className={`min-h-[44px] px-5 py-2.5 rounded-full font-semibold text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[44px] px-5 py-2.5 rounded-full font-semibold text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer whitespace-nowrap active:scale-95 ${
                       isTourAudioActive && !speechState.isPaused
-                        ? 'bg-[#7BE3C0] text-[#11221E]'
-                        : 'bg-white hover:bg-[#E8F1EE] text-[#11221E]'
+                        ? 'bg-white text-[#18181B] hover:bg-[#F4F4F5]'
+                        : 'bg-[#E5484D] hover:bg-[#D1383D] text-white'
                     }`}
                   >
                     {isTourAudioActive && speechState.isLoading ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin text-[#11221E]" />
+                        <Loader2 className="w-4 h-4 animate-spin" />
                         <span>Cargando voz...</span>
                       </>
                     ) : isTourAudioActive && !speechState.isPaused ? (
@@ -1496,19 +1558,17 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                     )}
                   </button>
 
-                  {/* +10 Seconds */}
                   <button
                     type="button"
                     onClick={() => handleSkipSeconds(10)}
                     disabled={!isTourAudioActive}
                     title="Avanzar 10 segundos"
-                    className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-[#D9E6E2] text-xs font-mono font-semibold tabular-nums disabled:opacity-30 transition cursor-pointer"
+                    className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-[#E4E4E7] text-xs font-semibold tabular-nums disabled:opacity-30 transition cursor-pointer"
                   >
                     <span>10</span>
                     <RotateCw className="w-3.5 h-3.5" />
                   </button>
 
-                  {/* Next Track */}
                   <button
                     type="button"
                     onClick={() =>
@@ -1516,18 +1576,17 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                     }
                     disabled={activeTrackIndex >= tourTracks.length - 1}
                     title="Siguiente parada"
-                    className="w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white disabled:opacity-30 transition cursor-pointer"
+                    className="w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-white disabled:opacity-30 transition cursor-pointer"
                   >
                     <SkipForward className="w-4 h-4" />
                   </button>
 
-                  {/* Stop Audio */}
                   {isTourAudioActive && (
                     <button
                       type="button"
                       id="btn-stop-audio"
                       onClick={stopAudio}
-                      className="h-10 px-3.5 rounded-full bg-white/[0.08] hover:bg-[#C2272D]/80 text-[#D9E6E2] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                      className="h-10 px-3.5 rounded-full bg-white/[0.08] hover:bg-[#E5484D] text-[#E4E4E7] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
                       title="Detener narración"
                     >
                       <Square className="w-3 h-3 fill-current" />
@@ -1536,12 +1595,11 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                   )}
                 </div>
 
-                {/* Speed Control */}
                 <button
                   type="button"
                   id="btn-toggle-audio-speed"
                   onClick={toggleSpeed}
-                  className="h-10 px-3.5 bg-white/[0.08] hover:bg-white/[0.15] text-[#7BE3C0] rounded-full text-xs font-mono font-bold tabular-nums transition border border-white/12 cursor-pointer"
+                  className="h-10 px-3.5 bg-white/[0.08] hover:bg-white/[0.16] text-white rounded-full text-xs font-bold tabular-nums transition border border-white/12 cursor-pointer"
                   title="Cambiar velocidad de narración"
                 >
                   {playbackSpeed.toFixed(1)}x
@@ -1550,7 +1608,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
 
               {/* Quick Chapter / Track Selector Strip */}
               <div className="pt-3 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                <ListMusic className="w-3.5 h-3.5 text-[#9BB4AC] shrink-0 mr-1" />
+                <ListMusic className="w-3.5 h-3.5 text-[#A1A1AA] shrink-0 mr-1" />
                 {tourTracks.map((track) => {
                   const isSelected = activeTrackIndex === track.index;
                   const isCurrentlyPlaying =
@@ -1562,10 +1620,10 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                       onClick={() => playTrackByIndex(track.index)}
                       className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer shrink-0 flex items-center gap-1.5 tabular-nums ${
                         isCurrentlyPlaying
-                          ? 'bg-[#7BE3C0] text-[#11221E] font-bold'
+                          ? 'bg-[#E5484D] text-white font-bold'
                           : isSelected
                           ? 'bg-white/20 text-white font-semibold'
-                          : 'bg-white/[0.06] hover:bg-white/12 text-[#C7D7D2]'
+                          : 'bg-white/[0.06] hover:bg-white/14 text-[#D4D4D8]'
                       }`}
                     >
                       <span>{track.shortLabel}</span>
@@ -1576,8 +1634,8 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
             </div>
 
             {/* Introduction Narrative Text */}
-            <div className="pt-2 text-[#2A3D37] text-sm leading-relaxed space-y-2">
-              <div className="text-xs font-semibold text-[#0F6251]">
+            <div className="pt-2 text-[#52525B] dark:text-[#D4D4D8] text-sm leading-relaxed space-y-2">
+              <div className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
                 Guion de introducción general
               </div>
               <p className="whitespace-pre-line">{activeTour.audioGuideScript}</p>
@@ -1586,27 +1644,27 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
 
           {/* INTERACTIVE TOUR ROUTE MAP */}
           {showRouteMap && tourMapData && (
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#D7DFDA] space-y-3">
+            <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-4 sm:p-5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-full bg-[#EAF5F1] border border-[#CBE4DB] flex items-center justify-center text-[#0F6251] shrink-0">
+                  <span className="w-8 h-8 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] flex items-center justify-center text-[#E5484D] dark:text-[#F06469] shrink-0">
                     <MapIcon className="w-4 h-4" />
                   </span>
                   <div>
-                    <h3 className="text-sm font-bold text-[#11221E]">
-                      Mapa Interactivo del Recorrido ({activeTour.stops.length} paradas)
+                    <h3 className="text-sm font-bold font-display text-[#18181B] dark:text-[#F4F4F5]">
+                      Mapa interactivo del recorrido ({activeTour.stops.length} paradas)
                     </h3>
-                    <p className="text-[11px] text-[#4E635D]">
+                    <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA]">
                       Toca cualquier marcador numerado para saltar a esa parada y escuchar su historia
                     </p>
                   </div>
                 </div>
-                <span className="text-xs text-[#0F6251] bg-[#EAF5F1] border border-[#CBE4DB] px-2.5 py-1 rounded-lg font-mono font-semibold tabular-nums">
+                <span className="text-xs text-[#E5484D] dark:text-[#F06469] bg-[#FFF1F2] dark:bg-[#2A1619] px-3 py-1 rounded-full font-semibold tabular-nums">
                   Activa: Parada {activeStopIndex + 1} de {activeTour.stops.length}
                 </span>
               </div>
 
-              <div className="rounded-2xl overflow-hidden border border-[#D7DFDA]">
+              <div className="rounded-2xl overflow-hidden border border-[#ECECF0] dark:border-[#2B2B33]">
                 <InteractiveOpenStreetMap
                   center={tourMapData.center}
                   zoom={16}
@@ -1640,12 +1698,12 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-[#0F6251]" />
-                <h3 className="text-sm font-bold text-[#11221E] font-serif">
-                  Paradas del Recorrido ({activeTour.stops.length})
+                <Layers className="w-4 h-4 text-[#E5484D] dark:text-[#F06469]" />
+                <h3 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F5] font-display">
+                  Paradas del recorrido ({activeTour.stops.length})
                 </h3>
               </div>
-              <span className="text-xs text-[#4E635D]">
+              <span className="text-xs text-[#63636B] dark:text-[#A1A1AA]">
                 {autoAdvance ? 'Auto-avance activado entre paradas' : 'Selecciona una parada para escuchar'}
               </span>
             </div>
@@ -1674,31 +1732,29 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                       setActiveStopIndex(idx);
                       setActiveTrackIndex(trackIdx);
                     }}
-                    className={`rounded-2xl p-5 border transition-all cursor-pointer ${
+                    className={`rounded-2xl p-5 border shadow-card-2b transition-all cursor-pointer ${
                       isThisStopPlaying || isSelected
-                        ? 'bg-[#EAF5F1]/55 border-[#0F6251]'
-                        : 'bg-white hover:bg-[#F4F6F3]/60 border-[#D7DFDA]'
+                        ? 'bg-[#FFF9F9] dark:bg-[#221719] border-[#E5484D]'
+                        : 'bg-white dark:bg-[#1A1A1E] hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] border-[#ECECF0] dark:border-[#2B2B33]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3 flex-wrap sm:flex-nowrap">
                       <div className="flex items-start gap-3 min-w-0">
                         <span
-                          className={`w-8 h-8 rounded-full font-mono font-bold text-xs flex items-center justify-center shrink-0 mt-0.5 tabular-nums transition ${
-                            isThisStopPlaying
-                              ? 'bg-[#0F6251] text-white'
-                              : isSelected
-                              ? 'bg-[#0F6251] text-white'
-                              : 'bg-[#11221E] text-white'
+                          className={`w-8 h-8 rounded-full font-bold text-xs flex items-center justify-center shrink-0 mt-0.5 tabular-nums transition ${
+                            isThisStopPlaying || isSelected
+                              ? 'bg-[#E5484D] text-white'
+                              : 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
                           }`}
                         >
                           {stop.number}
                         </span>
                         <div className="min-w-0">
-                          <h4 className="text-base font-bold text-[#11221E] font-serif leading-snug">
+                          <h4 className="text-base font-bold text-[#18181B] dark:text-[#F4F4F5] font-display leading-snug">
                             {stop.title}
                           </h4>
                           {stop.lat && stop.lng && (
-                            <span className="text-[11px] text-[#4E635D] tabular-nums">
+                            <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] tabular-nums">
                               Parada {stop.number} en el mapa del recinto
                             </span>
                           )}
@@ -1712,14 +1768,14 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                             e.stopPropagation();
                             playTrackByIndex(trackIdx);
                           }}
-                          className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 whitespace-nowrap ${
+                          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 whitespace-nowrap ${
                             isThisStopLoading
-                              ? 'bg-[#11221E] text-[#7BE3C0]'
+                              ? 'bg-[#18181B] text-white'
                               : isThisStopPlaying
-                              ? 'bg-[#0F6251] text-white'
+                              ? 'bg-[#E5484D] text-white'
                               : isThisStopPaused
-                              ? 'bg-[#EAF5F1] text-[#0F6251] border border-[#0F6251]'
-                              : 'bg-[#F4F6F3] hover:bg-[#0F6251] text-[#11221E] hover:text-white border border-[#D7DFDA]'
+                              ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] border border-[#E5484D]'
+                              : 'bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E5484D] text-[#18181B] dark:text-[#F4F4F5] hover:text-white border border-[#E7E7EC] dark:border-[#32323B]'
                           }`}
                           title={
                             isThisStopPlaying
@@ -1731,7 +1787,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                         >
                           {isThisStopLoading ? (
                             <>
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7BE3C0]" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               <span>Cargando...</span>
                             </>
                           ) : isThisStopPlaying ? (
@@ -1747,7 +1803,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                           ) : (
                             <>
                               <Play className="w-3.5 h-3.5 fill-current" />
-                              <span>Escuchar Parada</span>
+                              <span>Escuchar parada</span>
                             </>
                           )}
                         </button>
@@ -1759,41 +1815,44 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                               e.stopPropagation();
                               stopAudio();
                             }}
-                            className="min-h-[40px] flex items-center gap-1 px-3 py-1.5 bg-[#E8EEEA] hover:bg-[#D7DFDA] text-[#11221E] rounded-full text-xs font-semibold transition cursor-pointer active:scale-95"
+                            className="min-h-[38px] flex items-center gap-1 px-3 py-1.5 bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] rounded-full text-xs font-semibold transition cursor-pointer active:scale-95"
                             title="Parar audio de la parada"
                           >
-                            <Square className="w-3 h-3 fill-current text-[#11221E]" />
+                            <Square className="w-3 h-3 fill-current" />
                             <span>Parar</span>
                           </button>
                         )}
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3.5 border-t border-[#E3E8E5] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                      {/* What to look at */}
+                    <div className="mt-4 pt-3.5 border-t border-[#F0F0F4] dark:border-[#25252C] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                       <div>
-                        <div className="font-bold text-[#0F6251] flex items-center gap-1.5 mb-1">
-                          <Eye className="w-3.5 h-3.5 text-[#0F6251]" />
+                        <div className="font-bold text-[#E5484D] dark:text-[#F06469] flex items-center gap-1.5 mb-1">
+                          <Eye className="w-3.5 h-3.5" />
                           <span>Qué buscar</span>
                         </div>
-                        <p className="text-[#4E635D] leading-relaxed">{stop.whatToLookAt}</p>
+                        <p className="text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                          {stop.whatToLookAt}
+                        </p>
                       </div>
 
-                      {/* Story */}
-                      <div className="md:col-span-2 md:border-l md:border-[#E3E8E5] md:pl-4">
-                        <div className="font-bold text-[#11221E] flex items-center gap-1.5 mb-1">
-                          <Sparkle className="w-3.5 h-3.5 text-[#0F6251]" />
+                      <div className="md:col-span-2 md:border-l md:border-[#F0F0F4] dark:md:border-[#25252C] md:pl-4">
+                        <div className="font-bold text-[#18181B] dark:text-[#F4F4F5] flex items-center gap-1.5 mb-1">
+                          <Sparkle className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
                           <span>Historia y simbolismo</span>
                         </div>
-                        <p className="text-[#4E635D] leading-relaxed">{stop.story}</p>
+                        <p className="text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                          {stop.story}
+                        </p>
                       </div>
                     </div>
 
-                    {/* Insider tip */}
                     {stop.insiderTip && (
-                      <div className="mt-3 pt-3 border-t border-[#E3E8E5] text-xs text-[#11221E] leading-relaxed">
-                        <span className="text-[#0F6251] font-semibold mr-1.5">Consejo de guía:</span>
-                        <span className="text-[#4E635D]">{stop.insiderTip}</span>
+                      <div className="mt-3 pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] text-xs leading-relaxed">
+                        <span className="text-[#E5484D] dark:text-[#F06469] font-semibold mr-1.5">
+                          Consejo de guía:
+                        </span>
+                        <span className="text-[#52525B] dark:text-[#A1A1AA]">{stop.insiderTip}</span>
                       </div>
                     )}
                   </div>
@@ -1804,24 +1863,23 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
 
           {/* PHOTO SPOT & CULTURAL ETIQUETTE */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Photo spot */}
-            <div className="bg-white rounded-2xl p-5 border border-[#D7DFDA] space-y-2.5">
+            <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b space-y-2.5">
               <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-center gap-2 text-[#11221E] font-bold text-sm font-serif">
-                  <Camera className="w-4 h-4 text-[#0F6251] shrink-0" />
+                <div className="flex items-center gap-2 text-[#18181B] dark:text-[#F4F4F5] font-bold text-sm font-display">
+                  <Camera className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0" />
                   <span>Rincón fotográfico</span>
                 </div>
-                <span className="text-[11px] font-mono text-[#0F6251] font-semibold shrink-0">
+                <span className="text-[11px] text-[#E5484D] dark:text-[#F06469] font-semibold shrink-0">
                   {activeTour.photoSpot?.bestLight || 'Hora dorada'}
                 </span>
               </div>
-              <div className="text-xs text-[#4E635D] space-y-1.5 pt-1 leading-relaxed">
+              <div className="text-xs text-[#52525B] dark:text-[#A1A1AA] space-y-1.5 pt-1 leading-relaxed">
                 <div>
-                  <strong className="text-[#11221E]">Dónde pararse: </strong>
+                  <strong className="text-[#18181B] dark:text-[#F4F4F5]">Dónde pararse: </strong>
                   <span>{activeTour.photoSpot?.location || 'Frente a la puerta principal.'}</span>
                 </div>
                 <div>
-                  <strong className="text-[#11221E]">Encuadre perfecto: </strong>
+                  <strong className="text-[#18181B] dark:text-[#F4F4F5]">Encuadre perfecto: </strong>
                   <span>
                     {activeTour.photoSpot?.instruction || 'Enfoca los aleros con luz diagonal.'}
                   </span>
@@ -1829,31 +1887,30 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
               </div>
             </div>
 
-            {/* Cultural etiquette */}
-            <div className="bg-white rounded-2xl p-5 border border-[#D7DFDA] space-y-2.5">
-              <div className="flex items-center gap-2 text-[#11221E] font-bold text-sm font-serif">
-                <span className="w-7 h-7 rounded-full bg-[#FDF2F2] border border-[#F5C6C8] flex items-center justify-center text-[#C2272D] shrink-0">
+            <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b space-y-2.5">
+              <div className="flex items-center gap-2 text-[#18181B] dark:text-[#F4F4F5] font-bold text-sm font-display">
+                <span className="w-7 h-7 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] flex items-center justify-center text-[#E5484D] dark:text-[#F06469] shrink-0">
                   <AlertTriangle className="w-3.5 h-3.5" />
                 </span>
-                <span>Etiqueta Cultural y Qué Evitar</span>
+                <span>Etiqueta cultural y qué evitar</span>
               </div>
-              <div className="text-xs text-[#4E635D] space-y-1.5 pt-1 leading-relaxed">
+              <div className="text-xs text-[#52525B] dark:text-[#A1A1AA] space-y-1.5 pt-1 leading-relaxed">
                 <div>
-                  <strong className="text-[#11221E]">Vestimenta: </strong>
+                  <strong className="text-[#18181B] dark:text-[#F4F4F5]">Vestimenta: </strong>
                   <span>
                     {activeTour.culturalEtiquette?.dressCode || 'Hombros y rodillas cubiertos.'}
                   </span>
                 </div>
                 <div>
-                  <strong className="text-[#11221E]">Evitar: </strong>
+                  <strong className="text-[#18181B] dark:text-[#F4F4F5]">Evitar: </strong>
                   <span>
                     {activeTour.culturalEtiquette?.whatNotToDo ||
                       'No tocar altares sagrados ni hablar en tono alto.'}
                   </span>
                 </div>
                 {activeTour.culturalEtiquette?.scamWarning && (
-                  <div className="text-[#7F1D1D] bg-[#FDF2F2] p-2.5 rounded-xl border border-[#F5C6C8] mt-1.5">
-                    <strong className="text-[#991B1B]">Consejo práctico: </strong>
+                  <div className="text-rose-900 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/40 p-2.5 rounded-xl border border-rose-200 dark:border-rose-900/50 mt-1.5">
+                    <strong className="font-semibold">Consejo práctico: </strong>
                     <span>{activeTour.culturalEtiquette.scamWarning}</span>
                   </div>
                 )}
@@ -1863,44 +1920,44 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
 
           {/* STREET FOOD REWARD */}
           {activeTour.streetFoodReward && (
-            <div className="bg-[#EAF5F1] rounded-2xl p-5 border border-[#CBE4DB] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#0F6251] text-white flex items-center justify-center shrink-0">
-                  <Utensils className="w-4 h-4 text-[#7BE3C0]" />
+                <div className="w-10 h-10 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center shrink-0">
+                  <Utensils className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-[11px] font-mono uppercase tracking-[0.12em] font-bold text-[#0F6251]">
-                    La Recompensa Gastronómica al Salir
+                  <div className="text-[11px] uppercase tracking-wider font-semibold text-[#E5484D] dark:text-[#F06469]">
+                    La recompensa gastronómica al salir
                   </div>
-                  <h4 className="text-sm font-bold text-[#11221E] font-serif mt-0.5">
+                  <h4 className="text-sm font-bold text-[#18181B] dark:text-[#F4F4F5] font-display mt-0.5">
                     {activeTour.streetFoodReward.dishNameVi} ({activeTour.streetFoodReward.dishNameEs})
                   </h4>
-                  <p className="text-xs text-[#4E635D] mt-0.5 leading-relaxed">
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5 leading-relaxed">
                     {activeTour.streetFoodReward.whereToFind}
                   </p>
                 </div>
               </div>
-              <div className="bg-white px-3.5 py-2 rounded-xl border border-[#CBE4DB] text-xs font-mono font-bold text-[#0F6251] self-stretch sm:self-auto text-center shrink-0 tabular-nums">
+              <div className="bg-[#FAFAFA] dark:bg-[#232329] px-3.5 py-2 rounded-full border border-[#ECECF0] dark:border-[#32323B] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] self-stretch sm:self-auto text-center shrink-0 tabular-nums">
                 Precio justo: {activeTour.streetFoodReward.priceEstimate}
               </div>
             </div>
           )}
 
-          {/* INTERACTIVE GUIDE CHAT WITH VOICE PLAYBACK (Pregúntale a tu guía Nguyễn) */}
+          {/* INTERACTIVE GUIDE CHAT WITH VOICE PLAYBACK */}
           <div
             id="guide-chat-card"
-            className="bg-white rounded-[24px] p-5 sm:p-6 border border-[#D7DFDA] space-y-4 overflow-hidden relative"
+            className="bg-white dark:bg-[#1A1A1E] rounded-3xl p-5 sm:p-6 border border-[#ECECF0] dark:border-[#2B2B33] shadow-card-2b space-y-4 overflow-hidden relative"
           >
-            <div className="flex items-center justify-between gap-2 flex-wrap pb-3.5 border-b border-[#E6ECE8]">
+            <div className="flex items-center justify-between gap-2 flex-wrap pb-3.5 border-b border-[#F0F0F4] dark:border-[#25252C]">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#0F6251] text-white flex items-center justify-center font-serif font-bold text-sm shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#E5484D] text-white flex items-center justify-center font-display font-bold text-sm shrink-0">
                   {guideInitial}
                 </div>
                 <div>
-                  <h4 className="font-serif text-base font-bold text-[#11221E]">
+                  <h4 className="font-display text-base font-bold text-[#18181B] dark:text-[#F4F4F5]">
                     Pregunta a tu guía {guideName}
                   </h4>
-                  <p className="text-xs text-[#4E635D]">
+                  <p className="text-xs text-[#63636B] dark:text-[#A1A1AA]">
                     Resuelve cualquier duda sobre el lugar y escucha las respuestas en voz alta
                   </p>
                 </div>
@@ -1919,19 +1976,24 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 }}
                 className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition cursor-pointer ${
                   autoSpeakChatReplies
-                    ? 'bg-[#11221E] text-white border-[#11221E]'
-                    : 'bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#4E635D] border-[#D7DFDA]'
+                    ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                    : 'bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#63636B] dark:text-[#A1A1AA] border-[#E7E7EC] dark:border-[#32323B]'
                 }`}
               >
-                <Volume2 className={`w-3.5 h-3.5 ${autoSpeakChatReplies ? 'text-[#7BE3C0]' : 'text-[#0F6251]'}`} />
+                <Volume2
+                  className={`w-3.5 h-3.5 ${
+                    autoSpeakChatReplies
+                      ? 'text-[#F06469] dark:text-[#E5484D]'
+                      : 'text-[#E5484D] dark:text-[#F06469]'
+                  }`}
+                />
                 <span>{autoSpeakChatReplies ? 'Voz automática: Sí' : 'Voz automática: No'}</span>
               </button>
             </div>
 
-            {/* Suggested quick questions */}
             {activeTour.suggestedQuestions && activeTour.suggestedQuestions.length > 0 && (
               <div>
-                <div className="text-xs font-medium text-[#4E635D] mb-2">
+                <div className="text-xs font-medium text-[#63636B] dark:text-[#A1A1AA] mb-2">
                   Preguntas sugeridas sobre {activeTour.placeName}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1941,7 +2003,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                       type="button"
                       onClick={() => handleSendChatMessage(q)}
                       disabled={isSendingChat}
-                      className="min-h-[36px] px-3.5 py-1.5 bg-[#F4F6F3] hover:bg-[#E8F1EE] text-[#11221E] rounded-full text-xs font-medium border border-[#D7DFDA] hover:border-[#0F6251]/40 transition text-left cursor-pointer"
+                      className="min-h-[36px] px-3.5 py-1.5 bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] text-[#18181B] dark:text-[#F4F4F5] rounded-full text-xs font-medium border border-[#E7E7EC] dark:border-[#32323B] hover:border-[#FECDD3] dark:hover:border-[#542228] transition text-left cursor-pointer"
                     >
                       {q}
                     </button>
@@ -1950,7 +2012,6 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
               </div>
             )}
 
-            {/* Conversation messages scroll area */}
             <div ref={chatContainerRef} className="space-y-3 max-h-80 overflow-y-auto pr-1">
               {chatMessages.map((msg) => {
                 const isUser = msg.role === 'user';
@@ -1968,29 +2029,29 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                     className={`flex items-start gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}
                   >
                     {!isUser && (
-                      <div className="w-7 h-7 rounded-full bg-[#0F6251] text-white flex items-center justify-center font-serif font-bold text-[11px] shrink-0 mt-0.5">
+                      <div className="w-7 h-7 rounded-full bg-[#E5484D] text-white flex items-center justify-center font-display font-bold text-[11px] shrink-0 mt-0.5">
                         {guideInitial}
                       </div>
                     )}
                     <div
                       className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-[13px] leading-relaxed space-y-2.5 ${
                         isUser
-                          ? 'bg-[#11221E] text-white rounded-tr-sm'
-                          : 'bg-[#F4F6F3] text-[#11221E] rounded-tl-sm border border-[#E3E8E5]'
+                          ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] rounded-tr-sm'
+                          : 'bg-[#FAFAFA] dark:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] rounded-tl-sm border border-[#ECECF0] dark:border-[#32323B]'
                       }`}
                     >
                       <p>{msg.text}</p>
                       {!isUser && (
-                        <div className="pt-2 border-t border-[#D7DFDA] flex items-center justify-end">
+                        <div className="pt-2 border-t border-[#ECECF0] dark:border-[#32323B] flex items-center justify-end">
                           <button
                             type="button"
                             onClick={() => playCustomAudio(msg.text, msgVoiceId)}
                             className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
                               isSpeakingThisMsg
-                                ? 'bg-[#0F6251] text-white'
+                                ? 'bg-[#E5484D] text-white'
                                 : isPausedThisMsg
-                                ? 'bg-[#E8F1EE] text-[#0F6251]'
-                                : 'bg-white hover:bg-[#E8F1EE] text-[#11221E] border border-[#D7DFDA]'
+                                ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469]'
+                                : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#32323B]'
                             }`}
                           >
                             {isLoadingThisMsg ? (
@@ -2010,7 +2071,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                               </>
                             ) : (
                               <>
-                                <Volume2 className="w-3 h-3 text-[#0F6251]" />
+                                <Volume2 className="w-3 h-3 text-[#E5484D] dark:text-[#F06469]" />
                                 <span>Escuchar respuesta</span>
                               </>
                             )}
@@ -2022,8 +2083,8 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                 );
               })}
               {isSendingChat && (
-                <div className="flex items-center gap-2 text-xs text-[#4E635D] py-1">
-                  <div className="w-6 h-6 rounded-full bg-[#0F6251] text-white flex items-center justify-center text-[10px] font-bold">
+                <div className="flex items-center gap-2 text-xs text-[#63636B] dark:text-[#A1A1AA] py-1">
+                  <div className="w-6 h-6 rounded-full bg-[#E5484D] text-white flex items-center justify-center text-[10px] font-bold">
                     {guideInitial}
                   </div>
                   <span>{guideName} está preparando tu respuesta...</span>
@@ -2031,8 +2092,7 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
               )}
             </div>
 
-            {/* Capsule Chat Input Field */}
-            <div className="flex items-center gap-2 pt-3 border-t border-[#E6ECE8]">
+            <div className="flex items-center gap-2 pt-3 border-t border-[#F0F0F4] dark:border-[#25252C]">
               <input
                 id="input-tour-chat"
                 type="text"
@@ -2044,14 +2104,14 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                   }
                 }}
                 placeholder={`Escribe una pregunta para ${guideName}...`}
-                className="flex-1 min-h-[44px] px-4 py-2 bg-[#F4F6F3] border border-[#D7DFDA] rounded-full text-xs sm:text-sm focus:outline-none focus:border-[#0F6251] focus:bg-white text-[#11221E] placeholder:text-[#7E928B] transition"
+                className="flex-1 min-h-[44px] px-4 py-2 bg-[#FAFAFA] dark:bg-[#232329] border border-[#E7E7EC] dark:border-[#32323B] rounded-full text-xs sm:text-sm focus:outline-none focus:border-[#E5484D] focus:bg-white dark:focus:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#9CA3AF] transition"
               />
               <button
                 type="button"
                 id="btn-send-tour-chat"
                 onClick={() => handleSendChatMessage()}
                 disabled={!chatInput.trim() || isSendingChat}
-                className="min-h-[44px] px-4 py-2 bg-[#0F6251] hover:bg-[#0B4D3F] text-white rounded-full text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-45 cursor-pointer shrink-0"
+                className="min-h-[44px] px-4 py-2 bg-[#E5484D] hover:bg-[#D1383D] text-white rounded-full text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-45 cursor-pointer shrink-0 active:scale-95"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Preguntar</span>

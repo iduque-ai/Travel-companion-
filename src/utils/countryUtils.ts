@@ -313,3 +313,74 @@ export function buildDefaultItinerariesForCountry(country: CountryProfile): Itin
     },
   ];
 }
+
+export function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 10) / 10;
+}
+
+export function findNearestCityInCountry(
+  country: Pick<CountryProfile, 'cities' | 'capital'>,
+  lat: number,
+  lng: number
+): { cityName: string; distanceKm: number; isLikelyInsideCountry: boolean } {
+  const cities = country.cities || [];
+  if (cities.length === 0) {
+    return { cityName: country.capital, distanceKm: 0, isLikelyInsideCountry: false };
+  }
+  let best = cities[0];
+  let bestDist = haversineDistanceKm(lat, lng, best.lat, best.lng);
+  for (let i = 1; i < cities.length; i++) {
+    const d = haversineDistanceKm(lat, lng, cities[i].lat, cities[i].lng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = cities[i];
+    }
+  }
+  return {
+    cityName: best.name,
+    distanceKm: bestDist,
+    isLikelyInsideCountry: bestDist <= 900,
+  };
+}
+
+/**
+ * Deduplicates landmark/monument names using normalized substring matching so
+ * e.g. "Cruce de Shibuya" is not added alongside "Cruce de Shibuya y Hachikō".
+ */
+export function dedupeLandmarkNames(primaryNames: string[], extraNames: string[]): string[] {
+  const normalize = (s: string) =>
+    normalizeSearchText(s)
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const accepted: string[] = [];
+  const acceptedNorms: string[] = [];
+
+  const tryAdd = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    const norm = normalize(clean);
+    if (!norm) return;
+    const isDuplicate = acceptedNorms.some(
+      (existing) => existing === norm || existing.includes(norm) || norm.includes(existing)
+    );
+    if (!isDuplicate) {
+      accepted.push(clean);
+      acceptedNorms.push(norm);
+    }
+  };
+
+  primaryNames.forEach(tryAdd);
+  extraNames.forEach(tryAdd);
+  return accepted;
+}
+

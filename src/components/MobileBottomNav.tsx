@@ -41,7 +41,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
   return (
     <nav
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/94 dark:bg-[#0C1916]/95 backdrop-blur-xl border-t border-[#DFE5E1] dark:border-[#223933] shadow-[0_-4px_20px_-10px_rgba(16,35,31,0.12)] dark:shadow-[0_-6px_24px_-8px_rgba(0,0,0,0.65)] select-none will-change-transform"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#16161A]/95 backdrop-blur-xl border-t border-[#ECECF0] dark:border-[#26262E] shadow-[0_-4px_20px_-10px_rgba(24,24,27,0.10)] dark:shadow-[0_-6px_24px_-8px_rgba(0,0,0,0.6)] select-none will-change-transform"
       style={{
         paddingBottom: 'calc(0.25rem + env(safe-area-inset-bottom, 0px))',
         transform: 'translate3d(0, 0, 0)',
@@ -64,15 +64,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               onClick={() => handleTabClick(item.id)}
               className={`relative flex flex-col items-center justify-center py-2 px-1 min-h-[58px] transition-colors active:scale-95 cursor-pointer ${
                 isActive
-                  ? 'text-[#0E5E4D] dark:text-[#5CE1B8]'
-                  : 'text-[#5A6E67] dark:text-[#8BA39B] hover:text-[#10231F] dark:hover:text-[#ECF4F1]'
+                  ? 'text-[#E5484D] dark:text-[#F06469]'
+                  : 'text-[#71717A] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
               }`}
-              aria-selected={isActive}
-              role="tab"
+              aria-current={isActive ? 'page' : undefined}
             >
               {isActive && (
                 <span
-                  className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full bg-[#0E5E4D] dark:bg-[#5CE1B8]"
+                  className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full bg-[#E5484D] dark:bg-[#F06469]"
                   aria-hidden="true"
                 />
               )}
@@ -80,7 +79,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               <Icon className={`w-[21px] h-[21px] shrink-0 ${isActive ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
               <span
                 className={`text-[11px] mt-1 leading-tight whitespace-nowrap tracking-[-0.01em] ${
-                  isActive ? 'font-bold text-[#10231F] dark:text-[#ECF4F1]' : 'font-medium'
+                  isActive ? 'font-bold text-[#E5484D] dark:text-[#F06469]' : 'font-medium'
                 }`}
               >
                 {item.label}

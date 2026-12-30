@@ -34,9 +34,16 @@ import {
 import { AllergyCardsSection } from './AllergyCardsSection';
 import { ConversationMode, ConversationTargetPhrase } from './ConversationMode';
 import { AudioWaveIndicator } from './AudioWaveIndicator';
-import { EditorialBanner } from './EditorialBanner';
-import { EDITORIAL_IMAGES } from '../utils/editorialImages';
 import { BigScreenPayload } from './BigScreenCardModal';
+
+const PHRASE_CATEGORY_LABELS: Record<string, string> = {
+  cortesia: 'Cortesía',
+  compras: 'Compras',
+  comida: 'Comida',
+  transporte: 'Transporte',
+  emergencias: 'Emergencias',
+  numeros: 'Números',
+};
 
 interface VietnameseTranslatorProps {
   isOnline: boolean;
@@ -251,7 +258,27 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
   }, [searchQuery, countryDishes]);
 
   const handleCopy = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // Ignore clipboard fallback errors in restricted contexts
+      }
+    };
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
   };
@@ -284,17 +311,14 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
       : 'Fichas claras a pantalla completa para mostrar en restaurantes';
 
   return (
-    <div className="space-y-6 w-full min-w-0">
-      {/* UNIFIED EDITORIAL HEADER */}
+    <div className="space-y-5 w-full min-w-0">
+      {/* CLEAN 2B HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-[#0E5E4D]">
-            {selectedCountry.flag} {selectedCountry.nameEs} · {selectedCountry.language.nameEs}
-          </p>
-          <h1 className="font-serif font-semibold text-2xl sm:text-3xl text-[#10231F] tracking-[-0.02em] text-balance mt-0.5">
+          <h1 className="font-display font-bold text-2xl sm:text-3xl text-[#18181B] dark:text-[#F4F4F5] tracking-tight text-balance">
             Traductor y frases
           </h1>
-          <p className="text-sm text-[#4C615B] mt-1">
+          <p className="text-xs sm:text-sm text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
             {headerSubtitle}
           </p>
         </div>
@@ -303,10 +327,10 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
           <button
             type="button"
             onClick={onOpenVoiceSettings}
-            className="min-h-[40px] px-4 py-2 rounded-full card-editorial hover:bg-[#E9F3EF] text-[#10231F] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto shrink-0 whitespace-nowrap"
+            className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto shrink-0 whitespace-nowrap shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
             title="Ajustar velocidad y tipo de voz"
           >
-            <Sliders className="w-3.5 h-3.5 text-[#0E5E4D]" />
+            <Sliders className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
             <span>
               Voz {speechSettings.gender === 'female' ? 'femenina' : 'masculina'} · {speedLabel}
             </span>
@@ -316,19 +340,19 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
 
       {/* 4-TAB SEGMENTED CONTROL */}
       <div className="w-full">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-[#E9ECE8] p-1 rounded-xl">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-[#EFEFF2] dark:bg-[#1A1A1E] p-1 rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33]">
           <button
             id="subtab-conversation"
             type="button"
             onClick={() => setSubTab('conversation')}
-            className={`min-h-[44px] py-2 px-3 rounded-lg text-[13px] font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
               subTab === 'conversation'
-                ? 'bg-white text-[#10231F] font-semibold shadow-2xs'
-                : 'text-[#4C615B] hover:text-[#10231F]'
+                ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Traducción bidireccional y diálogo en vivo"
           >
-            <Languages className={`w-4 h-4 shrink-0 ${subTab === 'conversation' ? 'text-[#0E5E4D]' : 'text-[#5A6E67]'}`} />
+            <Languages className={`w-4 h-4 shrink-0 ${subTab === 'conversation' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>En vivo</span>
           </button>
 
@@ -336,14 +360,14 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             id="subtab-phrases"
             type="button"
             onClick={() => setSubTab('phrases')}
-            className={`min-h-[44px] py-2 px-3 rounded-lg text-[13px] font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
               subTab === 'phrases'
-                ? 'bg-white text-[#10231F] font-semibold shadow-2xs'
-                : 'text-[#4C615B] hover:text-[#10231F]'
+                ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Frases útiles y pronunciación offline"
           >
-            <BookOpen className={`w-4 h-4 shrink-0 ${subTab === 'phrases' ? 'text-[#0E5E4D]' : 'text-[#5A6E67]'}`} />
+            <BookOpen className={`w-4 h-4 shrink-0 ${subTab === 'phrases' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>Frases</span>
           </button>
 
@@ -351,14 +375,14 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             id="subtab-food"
             type="button"
             onClick={() => setSubTab('food')}
-            className={`min-h-[44px] py-2 px-3 rounded-lg text-[13px] font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
               subTab === 'food'
-                ? 'bg-white text-[#10231F] font-semibold shadow-2xs'
-                : 'text-[#4C615B] hover:text-[#10231F]'
+                ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Platos típicos e ingredientes"
           >
-            <UtensilsCrossed className={`w-4 h-4 shrink-0 ${subTab === 'food' ? 'text-[#0E5E4D]' : 'text-[#5A6E67]'}`} />
+            <UtensilsCrossed className={`w-4 h-4 shrink-0 ${subTab === 'food' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>Platos</span>
           </button>
 
@@ -366,14 +390,14 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             id="subtab-allergy"
             type="button"
             onClick={() => setSubTab('allergy')}
-            className={`min-h-[44px] py-2 px-3 rounded-lg text-[13px] font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
               subTab === 'allergy'
-                ? 'bg-white text-[#10231F] font-semibold shadow-2xs'
-                : 'text-[#4C615B] hover:text-[#10231F]'
+                ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Tarjetas médicas y alergias"
           >
-            <ShieldAlert className={`w-4 h-4 shrink-0 ${subTab === 'allergy' ? 'text-[#C2272D]' : 'text-[#5A6E67]'}`} />
+            <ShieldAlert className={`w-4 h-4 shrink-0 ${subTab === 'allergy' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>Alergias</span>
           </button>
         </div>
@@ -398,19 +422,19 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
           {/* Clean Search & Category Filter Toolbar */}
           <div className="space-y-3">
             <div className="relative w-full min-w-0">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#4E635D]" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#E5484D] dark:text-[#F06469]" />
               <input
                 type="text"
                 placeholder="Buscar frase (cuenta, cuánto vale, gracias, baño...)"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl border border-[#D7DFDA] bg-white text-sm text-[#11221E] placeholder:text-[#6B7E78] focus:outline-none focus:ring-2 focus:ring-[#0F6251]/20 focus:border-[#0F6251] transition-colors"
+                className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-full border border-[#E7E7EC] dark:border-[#2B2B33] bg-white dark:bg-[#1A1A1E] text-sm text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#8E8E98] dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#E5484D] dark:focus:border-[#F06469] shadow-[0_1px_3px_rgba(24,24,27,0.04)] transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[#4E635D] hover:text-[#11221E] hover:bg-[#F4F6F3] cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] cursor-pointer"
                   aria-label="Borrar búsqueda"
                 >
                   <X className="w-4 h-4" />
@@ -435,10 +459,10 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`min-h-[38px] px-3.5 py-2 rounded-full whitespace-nowrap text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-full whitespace-nowrap text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
                     selectedCategory === cat.id
-                      ? 'bg-[#11221E] text-white border-[#11221E]'
-                      : 'bg-white hover:bg-[#E8ECE9] text-[#4E635D] hover:text-[#11221E] border-[#D7DFDA]'
+                      ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                      : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
                   }`}
                 >
                   {cat.label}
@@ -449,15 +473,15 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
 
           {/* Active Search Result Bar */}
           {searchQuery.trim() && (
-            <div className="flex items-center justify-between text-xs text-[#4E635D] px-1">
+            <div className="flex items-center justify-between text-xs text-[#63636B] dark:text-[#A1A1AA] px-1">
               <span>
                 {filteredPhrases.length} {filteredPhrases.length === 1 ? 'resultado' : 'resultados'} para{' '}
-                <strong className="text-[#11221E] font-semibold">«{searchQuery}»</strong>
+                <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">«{searchQuery}»</strong>
               </span>
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="text-[#0F6251] hover:underline font-semibold cursor-pointer"
+                className="text-[#E5484D] dark:text-[#F06469] hover:underline font-semibold cursor-pointer"
               >
                 Limpiar
               </button>
@@ -477,59 +501,90 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
               return (
                 <div
                   key={phrase.id}
-                  className={`rounded-2xl p-4 sm:p-5 border transition-colors flex flex-col justify-between min-w-0 break-words ${
+                  className={`rounded-2xl p-4 sm:p-5 border transition-colors flex flex-col justify-between min-w-0 break-words shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none ${
                     phrase.isCustom
-                      ? 'bg-[#EAF5F1]/45 border-[#CBE4DB] hover:border-[#0F6251]'
-                      : 'bg-white border-[#D7DFDA] hover:border-[#0F6251]/55'
+                      ? 'bg-[#FFF7F7] dark:bg-[#221618] border-[#FECDD3] dark:border-[#542228]'
+                      : 'bg-white dark:bg-[#1A1A1E] border-[#ECECF0] dark:border-[#2B2B33] hover:border-[#D4D4DC] dark:hover:border-[#3A3A44]'
                   }`}
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0F6251]">
+                      <span className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA]">
                         {phrase.isCustom
                           ? 'Guardada'
                           : phrase.priority
-                          ? `${phrase.category} · Esencial`
-                          : phrase.category}
+                          ? `${PHRASE_CATEGORY_LABELS[phrase.category] || phrase.category} · Esencial`
+                          : PHRASE_CATEGORY_LABELS[phrase.category] || phrase.category}
                       </span>
 
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFavoritePhrase(phrase)}
-                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                          isSaved
-                            ? 'bg-[#EAF5F1] text-[#0F6251]'
-                            : 'text-[#6B7E78] hover:text-[#0F6251] hover:bg-[#F4F6F3]'
-                        }`}
-                        title={isSaved ? 'Guardada en tus atajos' : 'Guardar en tus atajos'}
-                        aria-label={isSaved ? 'Quitar de guardadas' : 'Guardar frase'}
-                      >
-                        <Star className={`w-3.5 h-3.5 ${isSaved ? 'fill-[#0F6251] text-[#0F6251]' : ''}`} />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {phrase.isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustom(phrase.id)}
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8E8E98] hover:text-[#E5484D] transition-colors cursor-pointer hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619]"
+                            title="Eliminar frase guardada"
+                            aria-label="Eliminar frase guardada"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFavoritePhrase(phrase)}
+                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                            isSaved
+                              ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469]'
+                              : 'text-[#8E8E98] hover:text-[#E5484D] hover:bg-[#F3F3F5] dark:hover:bg-[#232329]'
+                          }`}
+                          title={isSaved ? 'Guardada en tus atajos' : 'Guardar en tus atajos'}
+                          aria-label={isSaved ? 'Quitar de guardadas' : 'Guardar frase'}
+                        >
+                          <Star className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                        </button>
+                      </div>
                     </div>
 
-                    <h4 className="font-serif font-bold text-[17px] sm:text-lg text-[#10231F] leading-snug break-words">
+                    <h4 className="font-display font-bold text-[16px] sm:text-[17px] text-[#18181B] dark:text-[#F4F4F5] leading-snug break-words">
                       {phrase.spanish}
                     </h4>
 
-                    <div className="pt-1 space-y-1.5">
-                      <div className="text-[19px] sm:text-xl font-bold text-[#0E5E4D] font-sans tracking-[-0.01em] break-words">
+                    <div className="pt-0.5 space-y-1">
+                      <div className="text-[19px] sm:text-xl font-bold text-[#E5484D] dark:text-[#F06469] tracking-[-0.01em] break-words">
                         {phrase.vietnamese}
                       </div>
-                      <div className="text-[13px] text-[#4C615B] font-mono break-words">
-                        <span className="text-[#5E726B] font-sans mr-1">Fonética:</span>
-                        <strong className="text-[#10231F] font-semibold">{phrase.phonetic}</strong>
+                      <div className="text-[13px] text-[#63636B] dark:text-[#A1A1AA] break-words">
+                        <span className="mr-1">Fonética:</span>
+                        <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">{phrase.phonetic}</strong>
                       </div>
                     </div>
 
                     {phrase.toneTip && (
-                      <p className="text-[13px] text-[#4C615B] leading-relaxed pt-1">
+                      <p className="text-[13px] text-[#63636B] dark:text-[#A1A1AA] leading-relaxed pt-0.5">
                         {phrase.toneTip}
                       </p>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-3.5 mt-3.5 border-t border-[#E3E8E5] flex-wrap">
+                  <div className="flex items-center gap-1.5 sm:gap-2 pt-3.5 mt-3.5 border-t border-[#F0F0F4] dark:border-[#25252C] flex-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => handleSpeak(phrase.vietnamese, `phrase-${phrase.id}`)}
+                      className={`flex-1 min-w-0 min-h-[38px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        isPlayingThis
+                          ? 'bg-[#E5484D] text-white'
+                          : 'bg-[#18181B] dark:bg-[#F4F4F5] hover:bg-[#E5484D] dark:hover:bg-[#E5484D] text-white dark:text-[#111113] dark:hover:text-white'
+                      }`}
+                      title={`Reproducir pronunciación en ${selectedCountry.language.nameEs.toLowerCase()}`}
+                    >
+                      <AudioWaveIndicator
+                        isPlaying={isPlayingThis}
+                        size="sm"
+                        colorClass="text-current"
+                      />
+                      <span>{isPlayingThis ? 'Parar' : 'Escuchar'}</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -547,63 +602,31 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
                           handleSendToConversation(phrase);
                         }
                       }}
-                      className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EAF5F1] hover:bg-[#DCEEE8] text-[#0F6251] border border-[#CBE4DB] text-xs font-semibold transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
+                      className="shrink-0 min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
                       title="Mostrar esta frase a pantalla completa con alto contraste"
                     >
-                      <Maximize2 className="w-3.5 h-3.5 text-[#0F6251]" />
-                      <span>Mostrar grande</span>
+                      <Maximize2 className="w-3.5 h-3.5 shrink-0 text-[#E5484D] dark:text-[#F06469]" />
+                      <span>En grande</span>
                     </button>
 
-                    <div className="flex items-center gap-2 ml-auto">
-                      {phrase.isCustom && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCustom(phrase.id)}
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-[#6B7E78] hover:text-[#C2272D] transition-colors cursor-pointer hover:bg-[#FDF2F2]"
-                          title="Eliminar frase guardada"
-                          aria-label="Eliminar frase guardada"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(phrase.vietnamese, phrase.id)}
+                      className="shrink-0 min-w-[90px] min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] active:scale-95 text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                      title="Copiar texto"
+                    >
+                      {copiedId === phrase.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 stroke-[2.5]" />
+                          <span className="text-emerald-700 dark:text-emerald-400">Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 shrink-0 text-[#63636B] dark:text-[#A1A1AA]" />
+                          <span>Copiar</span>
+                        </>
                       )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleSpeak(phrase.vietnamese, `phrase-${phrase.id}`)}
-                        className={`min-h-[38px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer border whitespace-nowrap ${
-                          isPlayingThis
-                            ? 'bg-[#0F6251] text-white border-[#0F6251]'
-                            : 'bg-[#11221E] hover:bg-[#0F6251] text-white border-[#11221E] hover:border-[#0F6251]'
-                        }`}
-                        title="Reproducir pronunciación en vietnamita"
-                      >
-                        <AudioWaveIndicator
-                          isPlaying={isPlayingThis}
-                          size="sm"
-                          colorClass="text-white"
-                        />
-                        <span>{isPlayingThis ? 'Hablando' : 'Escuchar'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(phrase.vietnamese, phrase.id)}
-                        className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F4F6F3] hover:bg-[#E8ECE9] active:scale-95 text-[#11221E] border border-[#D7DFDA] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                        title="Copiar texto en vietnamita"
-                      >
-                        {copiedId === phrase.id ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[#0F6251] stroke-[2.5]" />
-                            <span className="text-[#0F6251]">Copiado</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5 text-[#4E635D]" />
-                            <span>Copiar</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
+                    </button>
                   </div>
                 </div>
               );
@@ -611,25 +634,25 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
           </div>
 
           {filteredPhrases.length === 0 && (
-            <div className="text-center py-10 px-4 bg-white rounded-2xl border border-[#D7DFDA] text-[#4E635D] text-sm space-y-3">
-              <p className="font-semibold text-[#11221E]">
+            <div className="text-center py-10 px-4 bg-white dark:bg-[#1A1A1E] rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] text-[#63636B] dark:text-[#A1A1AA] text-sm space-y-3">
+              <p className="font-semibold text-[#18181B] dark:text-[#F4F4F5]">
                 No hay frases que coincidan con «{searchQuery}».
               </p>
-              <p className="text-xs text-[#4E635D] max-w-md mx-auto">
+              <p className="text-xs max-w-md mx-auto">
                 Escribe la frase en el traductor en vivo para obtener traducción y voz al instante.
               </p>
               <div className="flex items-center justify-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="min-h-[40px] px-4 py-2 rounded-full bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] text-xs font-semibold transition-colors cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition-colors cursor-pointer"
                 >
                   Limpiar búsqueda
                 </button>
                 <button
                   type="button"
                   onClick={() => setSubTab('conversation')}
-                  className="min-h-[40px] px-4 py-2 rounded-full bg-[#0F6251] hover:bg-[#0B4D3F] text-white text-xs font-semibold transition-colors cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
                   Ir a En vivo
                 </button>
@@ -642,30 +665,21 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
       {/* 2. FOOD MENU DECODER TAB */}
       {subTab === 'food' && (
         <div className="space-y-4">
-          <EditorialBanner
-            imageSrc={EDITORIAL_IMAGES.streetFood}
-            imageAlt={`Gastronomía típica de ${selectedCountry.nameEs}`}
-            kicker={`Guía culinaria · ${selectedCountry.nameEs}`}
-            title={<h2>Descifra la carta en {selectedCountry.nameEs}</h2>}
-            subtitle="Ingredientes clave, pronunciación al pedir y consejos locales"
-            compact
-          />
-
           {/* Clean Search Bar */}
           <div className="relative w-full min-w-0">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#4E635D]" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#E5484D] dark:text-[#F06469]" />
             <input
               type="text"
               placeholder={`Buscar plato o ingrediente de ${selectedCountry.nameEs}...`}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl border border-[#D7DFDA] bg-white text-sm text-[#11221E] placeholder:text-[#6B7E78] focus:outline-none focus:ring-2 focus:ring-[#0F6251]/20 focus:border-[#0F6251] transition-colors"
+              className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-full border border-[#E7E7EC] dark:border-[#2B2B33] bg-white dark:bg-[#1A1A1E] text-sm text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#8E8E98] dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#E5484D] dark:focus:border-[#F06469] shadow-[0_1px_3px_rgba(24,24,27,0.04)] transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[#4E635D] hover:text-[#11221E] hover:bg-[#F4F6F3] cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] cursor-pointer"
                 aria-label="Borrar búsqueda"
               >
                 <X className="w-4 h-4" />
@@ -679,18 +693,18 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
               return (
                 <div
                   key={dish.id}
-                  className="card-editorial rounded-2xl p-4 sm:p-5 hover:border-[#0E5E4D]/55 transition-colors flex flex-col justify-between min-w-0 break-words"
+                  className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl p-4 sm:p-5 hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none transition-colors flex flex-col justify-between min-w-0 break-words"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="text-xs font-semibold text-[#0E5E4D]">
+                        <div className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
                           {dish.category} · {dish.region}
                         </div>
-                        <h3 className="text-xl font-bold text-[#10231F] mt-0.5 font-serif">
+                        <h3 className="text-xl font-bold text-[#18181B] dark:text-[#F4F4F5] mt-0.5 font-display">
                           {dish.nameVi}
                         </h3>
-                        <p className="text-[13px] font-medium text-[#4C615B] mt-0.5">
+                        <p className="text-[13px] font-medium text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
                           {dish.nameEs}
                         </p>
                       </div>
@@ -698,10 +712,10 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSpeak(dish.nameVi, `dish-${dish.id}`)}
-                        className={`w-11 h-11 rounded-full border transition-colors cursor-pointer shrink-0 active:scale-95 flex items-center justify-center ${
+                        className={`w-10 h-10 rounded-full transition-colors cursor-pointer shrink-0 active:scale-95 flex items-center justify-center ${
                           isPlayingDish
-                            ? 'bg-[#0E5E4D] text-white border-[#0E5E4D]'
-                            : 'bg-[#E9F3EF] hover:bg-[#0E5E4D] border-[#CBE0D7] text-[#0E5E4D] hover:text-white'
+                            ? 'bg-[#E5484D] text-white'
+                            : 'bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white'
                         }`}
                         title="Escuchar pronunciación del plato"
                         aria-label={`Escuchar ${dish.nameVi}`}
@@ -714,31 +728,31 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
                       </button>
                     </div>
 
-                    <div className="text-[13px] text-[#4C615B] font-mono">
-                      <span className="text-[#5E726B] font-sans">Pronunciación: </span>
-                      <strong className="text-[#10231F] font-semibold">{dish.phonetic}</strong>
+                    <div className="text-[13px] text-[#63636B] dark:text-[#A1A1AA]">
+                      <span>Pronunciación: </span>
+                      <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">{dish.phonetic}</strong>
                     </div>
 
-                    <p className="text-[13px] sm:text-sm text-[#4C615B] leading-relaxed">
+                    <p className="text-[13px] sm:text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
                       {dish.description}
                     </p>
 
-                    <div className="text-[13px] text-[#4C615B]">
-                      <strong className="text-[#10231F] font-semibold">Ingredientes: </strong>
+                    <div className="text-[13px] text-[#52525B] dark:text-[#A1A1AA]">
+                      <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">Ingredientes: </strong>
                       <span>{dish.ingredients.join(' · ')}</span>
                     </div>
 
-                    <div className="pt-3 border-t border-[#E6EBE7] space-y-1">
-                      <div className="font-semibold text-[#0E5E4D] text-xs">
+                    <div className="pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] space-y-1">
+                      <div className="font-semibold text-[#E5484D] dark:text-[#F06469] text-xs">
                         Cómo pedirlo
                       </div>
-                      <p className="text-[13px] text-[#10231F] leading-relaxed">{dish.howToOrderTip}</p>
+                      <p className="text-[13px] text-[#18181B] dark:text-[#F4F4F5] leading-relaxed">{dish.howToOrderTip}</p>
                     </div>
                   </div>
 
-                  <div className="mt-3 pt-3 border-t border-[#E6EBE7] flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="text-xs text-[#4C615B] flex items-center gap-1.5 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 text-[#0E5E4D] shrink-0" />
+                  <div className="mt-3 pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="text-xs text-[#63636B] dark:text-[#A1A1AA] flex items-center gap-1.5 min-w-0">
+                      <AlertCircle className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] shrink-0" />
                       <span>{dish.dietaryNotes}</span>
                     </div>
 
@@ -760,7 +774,7 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
                               : dish.nameVi,
                           })
                         }
-                        className="min-h-[38px] px-3 py-1.5 rounded-full bg-[#E9F3EF] hover:bg-[#DCEEE8] text-[#0E5E4D] border border-[#CBE0D7] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white border border-[#FECDD3] dark:border-[#542228] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         title="Enseñar el plato en pantalla grande al camarero"
                       >
                         <Maximize2 className="w-3.5 h-3.5" />
@@ -774,7 +788,7 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
           </div>
 
           {filteredDishes.length === 0 && (
-            <div className="text-center py-10 bg-white rounded-2xl border border-[#D7DFDA] text-[#4E635D] text-sm">
+            <div className="text-center py-10 bg-white dark:bg-[#1A1A1E] rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] text-[#63636B] dark:text-[#A1A1AA] text-sm">
               No se encontraron platos con «{searchQuery}» en {selectedCountry.nameEs}. Prueba buscando por ingrediente o categoría.
             </div>
           )}
@@ -783,7 +797,7 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
 
       {/* 3. DIETARY / ALLERGY CARD GENERATOR */}
       {subTab === 'allergy' && (
-        <AllergyCardsSection isOnline={isOnline} />
+        <AllergyCardsSection isOnline={isOnline} selectedCountry={selectedCountry} />
       )}
     </div>
   );

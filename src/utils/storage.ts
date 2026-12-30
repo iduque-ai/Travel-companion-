@@ -377,13 +377,30 @@ export const DEFAULT_ALLERGY_CARDS: AllergyCardData[] = [
   },
 ];
 
-export function getSavedAllergyCards(): AllergyCardData[] {
+const UNIVERSAL_ALLERGY_PROFILES_KEY = 'travel_allergy_universal_profiles_v1';
+
+function getAllergyCardsStorageKey(countryCode?: string): string {
+  if (!countryCode || countryCode.toUpperCase() === 'VN') {
+    return ALLERGY_CARDS_KEY;
+  }
+  return `travel_allergy_cards_${countryCode.toUpperCase()}`;
+}
+
+export function getSavedAllergyCards(countryCode?: string): AllergyCardData[] {
   try {
-    const raw = localStorage.getItem(ALLERGY_CARDS_KEY);
+    const raw = localStorage.getItem(getAllergyCardsStorageKey(countryCode));
     if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed;
+        if (parsed.length > 0) return parsed;
+      }
+    }
+    // Carry over traveler's universal profiles when visiting a new country for the first time
+    const rawUniversal = localStorage.getItem(UNIVERSAL_ALLERGY_PROFILES_KEY);
+    if (rawUniversal) {
+      const parsedUniversal = JSON.parse(rawUniversal);
+      if (Array.isArray(parsedUniversal) && parsedUniversal.length > 0) {
+        return parsedUniversal;
       }
     }
   } catch (e) {
@@ -392,16 +409,25 @@ export function getSavedAllergyCards(): AllergyCardData[] {
   return [];
 }
 
-export function saveAllergyCards(cards: AllergyCardData[]): void {
+function syncUniversalProfiles(cards: AllergyCardData[]): void {
   try {
-    localStorage.setItem(ALLERGY_CARDS_KEY, JSON.stringify(cards));
+    localStorage.setItem(UNIVERSAL_ALLERGY_PROFILES_KEY, JSON.stringify(cards));
+  } catch {
+    // ignore storage quota
+  }
+}
+
+export function saveAllergyCards(cards: AllergyCardData[], countryCode?: string): void {
+  try {
+    localStorage.setItem(getAllergyCardsStorageKey(countryCode), JSON.stringify(cards));
+    syncUniversalProfiles(cards);
   } catch (e) {
     console.error('Failed saving allergy cards to localStorage:', e);
   }
 }
 
-export function saveSingleAllergyCard(card: AllergyCardData): AllergyCardData[] {
-  const current = getSavedAllergyCards();
+export function saveSingleAllergyCard(card: AllergyCardData, countryCode?: string): AllergyCardData[] {
+  const current = getSavedAllergyCards(countryCode);
   const existingIdx = current.findIndex((c) => c.id === card.id);
   let updated: AllergyCardData[];
   if (existingIdx >= 0) {
@@ -410,14 +436,14 @@ export function saveSingleAllergyCard(card: AllergyCardData): AllergyCardData[] 
   } else {
     updated = [card, ...current];
   }
-  saveAllergyCards(updated);
+  saveAllergyCards(updated, countryCode);
   return updated;
 }
 
-export function deleteSavedAllergyCard(cardId: string): AllergyCardData[] {
-  const current = getSavedAllergyCards();
+export function deleteSavedAllergyCard(cardId: string, countryCode?: string): AllergyCardData[] {
+  const current = getSavedAllergyCards(countryCode);
   const updated = current.filter((c) => c.id !== cardId);
-  saveAllergyCards(updated);
+  saveAllergyCards(updated, countryCode);
   return updated;
 }
 

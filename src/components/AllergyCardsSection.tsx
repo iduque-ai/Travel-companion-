@@ -11,22 +11,24 @@ import {
   Maximize2,
   Minimize2,
   X,
-  Sparkles,
-  RefreshCw,
   AlertTriangle,
   CheckCircle2,
-  User,
-  Layers,
-  Info,
   HeartPulse,
   Edit3,
-  Share2,
   BookOpen,
   Loader2,
+  Search,
+  Download,
+  Languages,
+  RefreshCw,
+  Syringe,
+  Flame,
+  ThumbsUp,
+  ThumbsDown,
+  Phone,
 } from 'lucide-react';
-import { AllergyCardData } from '../types';
+import { AllergyCardData, AllergySeverity } from '../types';
 import {
-  speakVietnamese,
   getSavedAllergyCards,
   saveSingleAllergyCard,
   deleteSavedAllergyCard,
@@ -35,11 +37,29 @@ import {
   subscribeSpeechState,
   stopAllSpeech,
 } from '../utils/storage';
+import { speakLocalLanguage } from '../utils/speechSynthesis';
+import { CountryProfile } from '../data/countries';
+import { getCountryByCode } from '../utils/countryUtils';
+import {
+  SEVERITY_OPTIONS,
+  QUICK_ALLERGY_TEMPLATES,
+  QuickAllergyTemplate,
+  getSeverityMeta,
+  filterAllergenPresets,
+  getAllergenEmoji,
+  getCountryHiddenTraps,
+  getWaiterConfirmationPhrases,
+  buildEnglishBackupCard,
+  unwrapAllergyApiResponse,
+  isCardTranslatedForCountry,
+  renderAllergyCardToPngDataUrl,
+} from '../utils/allergyUtils';
 import { AudioWaveIndicator } from './AudioWaveIndicator';
 import { useScrollLock } from '../hooks/useScrollLock';
 
 interface AllergyCardsSectionProps {
   isOnline: boolean;
+  selectedCountry?: CountryProfile;
 }
 
 export interface PresetRestriction {
@@ -1005,9 +1025,111 @@ XIN VUI LÒNG:
   };
 }
 
-export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnline }) => {
+function cleanPresetLabelForCountry(labelEs: string, isVietnam: boolean): string {
+  if (isVietnam) return labelEs;
+  return labelEs
+    .replace(/\s*\([^)]*(?:Bánh mì|Mì sợi|Mì gói|Nước mắm|Mắm tôm|Hạt điều|Óc chó|Hạnh nhân|Hạt phỉ|Dẻ cười|Cua|Ghẹ|Cần tây|Cà tím|Dưa leo|Cà rốt|Nấm|Quả bơ|Quả kiwi|Quả dứa|Dâu tây|Chuối|Quả xoài|Bột ngọt|Mì chính|Ớt tươi|Rau mùi|Tỏi|Quế|Gừng|Mỡ heo|Thịt vịt|Thịt cừu|Ăn chay|Thuần chay|en café vietnamita)[^)]*\)/gi, '')
+    .replace(/\s+y hierbas vietnamitas/gi, ' y hierbas frescas')
+    .trim();
+}
+
+export function generateCountryFallbackCard(
+  rawConditions: string[],
+  country: CountryProfile,
+  personName?: string,
+  options?: {
+    severity?: AllergySeverity;
+    crossContamination?: boolean;
+    carriesEpiPen?: boolean;
+  }
+): AllergyCardData {
+  const severity: AllergySeverity = options?.severity || 'severe';
+  const crossContamination = options?.crossContamination ?? severity !== 'diet';
+  const carriesEpiPen = Boolean(options?.carriesEpiPen && severity === 'severe');
+  const waiterPhrases = getWaiterConfirmationPhrases(country.language.code);
+
+  if (country.isVietnamLegacy) {
+    const vnCard = generateClientFallbackCard(rawConditions, personName);
+    return {
+      ...vnCard,
+      severity,
+      crossContamination,
+      carriesEpiPen,
+      hiddenTraps: getCountryHiddenTraps('VN', vnCard.conditions),
+      englishBackup: buildEnglishBackupCard(
+        vnCard.conditions,
+        severity,
+        crossContamination,
+        carriesEpiPen,
+        country.emergency.ambulance
+      ),
+      countryCode: country.code,
+      languageCode: country.language.code,
+      languageNameEs: country.language.nameEs,
+      waiterQuestionLocal: waiterPhrases.questionLocal,
+      waiterYesLocal: waiterPhrases.yesLocal,
+      waiterNoLocal: waiterPhrases.noLocal,
+      source: 'fallback',
+    };
+  }
+
+  const cleanList =
+    rawConditions.length > 0
+      ? rawConditions.map((c) => cleanPresetLabelForCountry(cleanAllergenLabel(c), false))
+      : ['Cacahuetes y frutos secos'];
+
+  const englishBackup = buildEnglishBackupCard(
+    cleanList,
+    severity,
+    crossContamination,
+    carriesEpiPen,
+    country.emergency.ambulance
+  );
+
+  const localLarge = `${country.language.greeting.toUpperCase()}!\n${englishBackup}`;
+
+  return {
+    id: 'card-' + Date.now(),
+    title: `Aviso: ${cleanList.slice(0, 3).join(' + ')}`,
+    personName: personName || 'Mi Ficha',
+    conditions: cleanList,
+    vietnameseLarge: localLarge,
+    phonetic: `${country.language.greeting} — ${cleanList.slice(0, 3).join(', ')}.`,
+    allowedFoods: [
+      'Arroz blanco simple / Plain steamed rice',
+      'Verduras al vapor sin salsas / Steamed vegetables without sauces',
+      'Proteína a la plancha sin aderezos / Plain grilled protein',
+    ],
+    forbiddenIngredients: cleanList,
+    hiddenTraps: getCountryHiddenTraps(country.code, cleanList),
+    englishBackup,
+    emergencyNote:
+      severity === 'diet'
+        ? `Gracias por ayudarme a comer según mi dieta en ${country.nameEs}.`
+        : `En caso de reacción alérgica o dificultad respiratoria, llama a emergencias (${country.emergency.ambulance}) en ${country.nameEs}.${carriesEpiPen ? ' Llevo autoinyector de adrenalina (EpiPen).' : ''}`,
+    severity,
+    crossContamination,
+    carriesEpiPen,
+    countryCode: country.code,
+    languageCode: country.language.code,
+    languageNameEs: country.language.nameEs,
+    waiterQuestionLocal: waiterPhrases.questionLocal,
+    waiterYesLocal: waiterPhrases.yesLocal,
+    waiterNoLocal: waiterPhrases.noLocal,
+    source: 'fallback',
+    createdAt: Date.now(),
+  };
+}
+
+export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({
+  isOnline,
+  selectedCountry,
+}) => {
+  const country = selectedCountry || getCountryByCode('VN');
+  const isVietnam = Boolean(country.isVietnamLegacy);
+
   const [savedCards, setSavedCards] = useState<AllergyCardData[]>(() => {
-    return getSavedAllergyCards();
+    return getSavedAllergyCards(country.code);
   });
 
   const [activeCardId, setActiveCardId] = useState<string>(() => {
@@ -1019,20 +1141,34 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
   });
 
   const [isEditing, setIsEditing] = useState<boolean>(false);
-  const [personName, setPersonName] = useState<string>(() => currentCard?.personName || 'Mi Tarjeta');
+  const [isGeneratingCard, setIsGeneratingCard] = useState<boolean>(false);
+  const [generatingLabel, setGeneratingLabel] = useState<string>('');
+  const [personName, setPersonName] = useState<string>(() => currentCard?.personName || 'Mi Ficha');
   const [selectedConditions, setSelectedConditions] = useState<string[]>(() => {
     return (currentCard?.conditions || ['Cacahuetes y frutos secos']).map(cleanAllergenLabel);
   });
+  const [severity, setSeverity] = useState<AllergySeverity>(() => currentCard?.severity || 'severe');
+  const [crossContamination, setCrossContamination] = useState<boolean>(
+    () => currentCard?.crossContamination ?? true
+  );
+  const [carriesEpiPen, setCarriesEpiPen] = useState<boolean>(
+    () => Boolean(currentCard?.carriesEpiPen)
+  );
 
   // Dynamic list of custom restrictions added by user
   const [customPresets, setCustomPresets] = useState<PresetRestriction[]>([]);
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('todos');
+  const [presetSearch, setPresetSearch] = useState<string>('');
   const [customInput, setCustomInput] = useState<string>('');
   const [customError, setCustomError] = useState<string | null>(null);
   const [isValidating, setIsValidating] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [showBilingualOnCard, setShowBilingualOnCard] = useState<boolean>(false);
   const [isFullscreenMode, setIsFullscreenMode] = useState<boolean>(false);
+  const [fullscreenZoom, setFullscreenZoom] = useState<0 | 1 | 2>(1);
+  const [fullscreenShowEnglish, setFullscreenShowEnglish] = useState<boolean>(false);
+  const [waiterConfirmation, setWaiterConfirmation] = useState<'yes' | 'no' | null>(null);
   const [deleteConfirmCardId, setDeleteConfirmCardId] = useState<string | null>(null);
   useScrollLock(isFullscreenMode || Boolean(deleteConfirmCardId));
 
@@ -1052,26 +1188,188 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     return unsub;
   }, []);
 
+  // Reload cards (including universal profiles carried over from previous countries)
+  React.useEffect(() => {
+    const nextSaved = getSavedAllergyCards(country.code);
+    setSavedCards(nextSaved);
+    const first = nextSaved[0] || null;
+    setActiveCardId(first?.id || '');
+    setCurrentCard(first);
+    setPersonName(first?.personName || 'Mi Ficha');
+    setSelectedConditions((first?.conditions || ['Cacahuetes y frutos secos']).map(cleanAllergenLabel));
+    setSeverity(first?.severity || 'severe');
+    setCrossContamination(first?.crossContamination ?? true);
+    setCarriesEpiPen(Boolean(first?.carriesEpiPen));
+    setIsEditing(false);
+    setCustomError(null);
+    setWaiterConfirmation(null);
+  }, [country.code]);
+
+  const showNotice = (msg: string) => {
+    setSaveToast(msg);
+    setTimeout(() => setSaveToast(null), 3500);
+  };
+
+  // Core helper: request localized card from /api/allergy-card and unwrap safely
+  const fetchLocalizedAllergyCard = async (
+    conditions: string[],
+    profileName: string,
+    opts: {
+      severity: AllergySeverity;
+      crossContamination: boolean;
+      carriesEpiPen: boolean;
+      existingId?: string;
+    }
+  ): Promise<AllergyCardData> => {
+    let baseCard = generateCountryFallbackCard(conditions, country, profileName, opts);
+    if (opts.existingId) baseCard.id = opts.existingId;
+
+    if (isOnline && (!isVietnam || opts.severity !== 'severe' || opts.carriesEpiPen)) {
+      try {
+        const resp = await fetch('/api/allergy-card', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conditions,
+            personName: profileName,
+            countryName: country.nameEs,
+            targetLanguageName: country.language.nameEs,
+            targetLangCode: country.language.code,
+            emergencyAmbulance: country.emergency.ambulance,
+            severity: opts.severity,
+            crossContamination: opts.crossContamination,
+            carriesEpiPen: opts.carriesEpiPen,
+          }),
+        });
+        if (resp.ok) {
+          const raw = await resp.json();
+          const parsed = unwrapAllergyApiResponse(raw);
+          if (parsed && parsed.vietnameseLarge) {
+            baseCard = {
+              ...baseCard,
+              title: parsed.title || baseCard.title,
+              vietnameseLarge: parsed.vietnameseLarge,
+              phonetic: parsed.phonetic || baseCard.phonetic,
+              allowedFoods:
+                parsed.allowedFoods && parsed.allowedFoods.length > 0
+                  ? parsed.allowedFoods
+                  : baseCard.allowedFoods,
+              forbiddenIngredients:
+                parsed.forbiddenIngredients && parsed.forbiddenIngredients.length > 0
+                  ? parsed.forbiddenIngredients
+                  : baseCard.forbiddenIngredients,
+              hiddenTraps:
+                parsed.hiddenTraps && parsed.hiddenTraps.length > 0
+                  ? parsed.hiddenTraps
+                  : baseCard.hiddenTraps,
+              emergencyNote: parsed.emergencyNote || baseCard.emergencyNote,
+              waiterQuestionLocal: parsed.waiterQuestionLocal || baseCard.waiterQuestionLocal,
+              waiterYesLocal: parsed.waiterYesLocal || baseCard.waiterYesLocal,
+              waiterNoLocal: parsed.waiterNoLocal || baseCard.waiterNoLocal,
+              source: raw?.source === 'gemini_ai' ? 'gemini_ai' : 'translated',
+            };
+          }
+        }
+      } catch (err) {
+        console.warn('Allergy card translation fallback used:', err);
+      }
+    }
+
+    return {
+      ...baseCard,
+      id: opts.existingId || baseCard.id,
+      title: `Aviso: ${conditions.slice(0, 2).join(' + ')}`,
+      personName: profileName,
+      conditions,
+      severity: opts.severity,
+      crossContamination: opts.crossContamination,
+      carriesEpiPen: opts.carriesEpiPen,
+      countryCode: country.code,
+      languageCode: country.language.code,
+      languageNameEs: country.language.nameEs,
+      createdAt: Date.now(),
+    };
+  };
+
   // Sync active card
   const handleSelectCard = (card: AllergyCardData) => {
     setActiveCardId(card.id);
     setCurrentCard(card);
     setSelectedConditions((card.conditions || []).map(cleanAllergenLabel));
     setPersonName(card.personName || card.title);
+    setSeverity(card.severity || 'severe');
+    setCrossContamination(card.crossContamination ?? true);
+    setCarriesEpiPen(Boolean(card.carriesEpiPen));
     setIsEditing(false);
+    setWaiterConfirmation(null);
   };
 
   // Start creating new card
   const handleStartNewCard = () => {
     setActiveCardId('new');
     setSelectedConditions([]);
-    const defaultName = `Tarjeta ${savedCards.length + 1}`;
+    const defaultName = savedCards.length === 0 ? 'Mi Ficha' : `Ficha ${savedCards.length + 1}`;
     setPersonName(defaultName);
-    const draft = generateClientFallbackCard([], defaultName);
+    setSeverity('severe');
+    setCrossContamination(true);
+    setCarriesEpiPen(false);
+    setPresetSearch('');
+    const draft = generateCountryFallbackCard([], country, defaultName, {
+      severity: 'severe',
+      crossContamination: true,
+      carriesEpiPen: false,
+    });
     setCurrentCard(draft);
     setIsEditing(true);
     setSelectedCategoryTab('todos');
     setCustomError(null);
+  };
+
+  // 1-tap quick template creation right from empty state
+  const handleCreateFromTemplate = async (tpl: QuickAllergyTemplate) => {
+    setIsGeneratingCard(true);
+    setGeneratingLabel(`Creando «${tpl.personName}» en ${country.language.nameEs}...`);
+    try {
+      const cleanedConds = tpl.conditions.map((c) => cleanPresetLabelForCountry(c, isVietnam));
+      const newCard = await fetchLocalizedAllergyCard(cleanedConds, tpl.personName, {
+        severity: tpl.severity,
+        crossContamination: tpl.crossContamination,
+        carriesEpiPen: tpl.carriesEpiPen,
+      });
+      const updated = saveSingleAllergyCard(newCard, country.code);
+      setSavedCards(updated);
+      handleSelectCard(newCard);
+      showNotice(`Ficha «${newCard.personName}» lista en ${country.language.nameEs.toLowerCase()}.`);
+    } finally {
+      setIsGeneratingCard(false);
+      setGeneratingLabel('');
+    }
+  };
+
+  // Adapt an existing card from another country into the currently selected country's language
+  const handleAdaptCurrentCardToCountry = async () => {
+    if (!currentCard) return;
+    setIsGeneratingCard(true);
+    setGeneratingLabel(`Traduciendo a ${country.language.nameEs}...`);
+    try {
+      const adapted = await fetchLocalizedAllergyCard(
+        currentCard.conditions || [],
+        currentCard.personName || 'Mi Ficha',
+        {
+          severity: currentCard.severity || 'severe',
+          crossContamination: currentCard.crossContamination ?? true,
+          carriesEpiPen: Boolean(currentCard.carriesEpiPen),
+          existingId: currentCard.id,
+        }
+      );
+      const updated = saveSingleAllergyCard(adapted, country.code);
+      setSavedCards(updated);
+      handleSelectCard(adapted);
+      showNotice(`Ficha adaptada a ${country.language.nameEs.toLowerCase()} para ${country.nameEs}.`);
+    } finally {
+      setIsGeneratingCard(false);
+      setGeneratingLabel('');
+    }
   };
 
   // Start editing current card
@@ -1079,26 +1377,34 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     if (!currentCard) return;
     setPersonName(currentCard.personName || currentCard.title);
     setSelectedConditions((currentCard.conditions || []).map(cleanAllergenLabel));
+    setSeverity(currentCard.severity || 'severe');
+    setCrossContamination(currentCard.crossContamination ?? true);
+    setCarriesEpiPen(Boolean(currentCard.carriesEpiPen));
+    setPresetSearch('');
     setIsEditing(true);
     setCustomError(null);
   };
 
   // Toggle condition chip
   const handleToggleCondition = (rawCondition: string) => {
-    const clean = cleanAllergenLabel(rawCondition);
+    const clean = cleanPresetLabelForCountry(cleanAllergenLabel(rawCondition), isVietnam);
     const next = selectedConditions.includes(clean)
       ? selectedConditions.filter((c) => c !== clean)
       : [...selectedConditions, clean];
 
     setSelectedConditions(next);
     if (next.length > 0) {
-      const updated = generateClientFallbackCard(next, personName);
+      const updated = generateCountryFallbackCard(next, country, personName, {
+        severity,
+        crossContamination,
+        carriesEpiPen,
+      });
       if (currentCard && activeCardId !== 'new') updated.id = currentCard.id;
       setCurrentCard(updated);
     }
   };
 
-  // Add validated custom ingredient with AI verification & local database
+  // Add validated custom ingredient
   const handleAddCustom = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setCustomError(null);
@@ -1106,7 +1412,6 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     const rawInput = customInput.trim();
     if (!rawInput) return;
 
-    // 1. First run instant local validation
     const localResult = validateIngredientLocally(rawInput);
     if (localResult.isDefinitelyInvalid) {
       setCustomError(localResult.error || 'Por favor introduce un nombre de alimento o ingrediente real.');
@@ -1118,14 +1423,17 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     let forbiddenVi = localResult.matchedTranslation?.viForbidden ? [localResult.matchedTranslation.viForbidden] : [];
     let emoji = localResult.matchedTranslation?.emoji || '🍽️';
 
-    // 2. If not recognized locally in offline dictionary and we are online, verify with server AI
     if (!localResult.isDefinitelyFood && isOnline) {
       setIsValidating(true);
       try {
         const res = await fetch('/api/validate-ingredient', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ingredient: rawInput }),
+          body: JSON.stringify({
+            ingredient: rawInput,
+            countryName: country.nameEs,
+            targetLanguageName: country.language.nameEs,
+          }),
         });
         const data = await res.json();
         if (data && data.valid === false) {
@@ -1147,21 +1455,25 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
 
     if (!translationVi) {
       const fallbackTrans = findVietnameseTranslation(finalName);
-      translationVi = fallbackTrans.viTitle;
-      forbiddenVi = [fallbackTrans.viForbidden];
+      translationVi = isVietnam ? fallbackTrans.viTitle : finalName;
+      forbiddenVi = isVietnam ? [fallbackTrans.viForbidden] : [finalName];
       emoji = fallbackTrans.emoji;
     }
 
-    // 3. Add to selected conditions
-    if (!selectedConditions.includes(finalName)) {
-      const next = [...selectedConditions, finalName];
+    const displayFinalName = cleanPresetLabelForCountry(finalName, isVietnam);
+
+    if (!selectedConditions.includes(displayFinalName)) {
+      const next = [...selectedConditions, displayFinalName];
       setSelectedConditions(next);
-      const updated = generateClientFallbackCard(next, personName);
+      const updated = generateCountryFallbackCard(next, country, personName, {
+        severity,
+        crossContamination,
+        carriesEpiPen,
+      });
       if (currentCard && activeCardId !== 'new') updated.id = currentCard.id;
       setCurrentCard(updated);
     }
 
-    // 4. Add dynamically to available presets
     const existsInBase = BASE_PRESET_RESTRICTIONS.some(
       (p) => p.labelEs.toLowerCase() === finalName.toLowerCase()
     );
@@ -1172,7 +1484,7 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     if (!existsInBase && !existsInCustom) {
       const newCustomItem: PresetRestriction = {
         id: 'custom-' + Date.now(),
-        emoji: emoji,
+        emoji,
         labelEs: finalName,
         labelVi: translationVi,
         forbiddenVi: forbiddenVi.length > 0 ? forbiddenVi : [translationVi],
@@ -1190,73 +1502,113 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     const next = selectedConditions.filter((c) => c !== cond);
     setSelectedConditions(next);
     if (next.length > 0) {
-      const updated = generateClientFallbackCard(next, personName);
+      const updated = generateCountryFallbackCard(next, country, personName, {
+        severity,
+        crossContamination,
+        carriesEpiPen,
+      });
       if (currentCard && activeCardId !== 'new') updated.id = currentCard.id;
       setCurrentCard(updated);
     }
   };
 
-  // Save current card
-  const handleSaveCard = () => {
-    if (!currentCard) return;
+  // Save current card (generates authentic localized translation when online)
+  const handleSaveCard = async () => {
     if (selectedConditions.length === 0) {
-      alert('Por favor selecciona al menos un alérgeno o restricción alimentaria.');
+      setCustomError('Selecciona al menos un alérgeno o restricción alimentaria.');
       return;
     }
 
-    const newId = activeCardId === 'new' || currentCard.id.startsWith('draft') ? 'card-' + Date.now() : currentCard.id;
-    const finalName = personName.trim() || currentCard.personName || 'Mi Tarjeta';
+    const existingId =
+      activeCardId !== 'new' && currentCard && !currentCard.id.startsWith('draft')
+        ? currentCard.id
+        : 'card-' + Date.now();
+    const finalName = personName.trim() || currentCard?.personName || 'Mi Ficha';
 
-    const cardToSave: AllergyCardData = {
-      ...currentCard,
-      id: newId,
-      title: `Aviso: ${selectedConditions.slice(0, 2).join(' + ')}`,
-      personName: finalName,
-      conditions: selectedConditions,
-      createdAt: Date.now(),
-    };
-
-    const updatedList = saveSingleAllergyCard(cardToSave);
-    setSavedCards(updatedList);
-    setActiveCardId(cardToSave.id);
-    setCurrentCard(cardToSave);
-    setIsEditing(false);
-
-    setSaveToast(`¡Tarjeta "${cardToSave.personName}" guardada correctamente!`);
-    setTimeout(() => setSaveToast(null), 3500);
+    setIsGeneratingCard(true);
+    setGeneratingLabel(`Generando ficha en ${country.language.nameEs}...`);
+    try {
+      const cardToSave = await fetchLocalizedAllergyCard(selectedConditions, finalName, {
+        severity,
+        crossContamination,
+        carriesEpiPen,
+        existingId,
+      });
+      const updatedList = saveSingleAllergyCard(cardToSave, country.code);
+      setSavedCards(updatedList);
+      setActiveCardId(cardToSave.id);
+      setCurrentCard(cardToSave);
+      setIsEditing(false);
+      showNotice(`Ficha «${cardToSave.personName}» guardada en ${country.language.nameEs.toLowerCase()}.`);
+    } finally {
+      setIsGeneratingCard(false);
+      setGeneratingLabel('');
+    }
   };
 
-  // Confirm delete card: Jump to next card if available; DO NOT restore defaults when empty
+  // Confirm delete card
   const handleConfirmDelete = (cardId: string) => {
     const targetIdx = savedCards.findIndex((c) => c.id === cardId);
-    const updated = deleteSavedAllergyCard(cardId);
+    const updated = deleteSavedAllergyCard(cardId, country.code);
     setSavedCards(updated);
     setDeleteConfirmCardId(null);
 
     if (updated.length > 0) {
-      // Jump to the next remaining card (or the previous if the deleted was the last in list)
       const nextIdx = targetIdx < updated.length ? targetIdx : updated.length - 1;
       const nextCard = updated[nextIdx] || updated[0];
       handleSelectCard(nextCard);
     } else {
-      // When NO cards are left: DO NOT restore example cards automatically!
-      saveAllergyCards([]);
+      saveAllergyCards([], country.code);
       setActiveCardId('');
       setCurrentCard(null);
       setIsEditing(false);
     }
 
-    setSaveToast('Tarjeta eliminada.');
-    setTimeout(() => setSaveToast(null), 3000);
+    showNotice('Ficha eliminada.');
   };
 
-  // Explicit user-triggered reset to default sample cards
-  const handleResetDefaults = () => {
-    saveAllergyCards(DEFAULT_ALLERGY_CARDS);
-    setSavedCards(DEFAULT_ALLERGY_CARDS);
-    handleSelectCard(DEFAULT_ALLERGY_CARDS[0]);
-    setSaveToast('Tarjetas de ejemplo cargadas.');
-    setTimeout(() => setSaveToast(null), 3000);
+  // Explicit reset to sample cards
+  const handleResetDefaults = async () => {
+    if (isVietnam) {
+      const enriched = DEFAULT_ALLERGY_CARDS.map((c) => ({
+        ...c,
+        severity: (c.id.includes('vegetarian') ? 'diet' : 'severe') as AllergySeverity,
+        crossContamination: !c.id.includes('vegetarian'),
+        countryCode: 'VN',
+        languageCode: 'vi',
+        languageNameEs: 'Vietnamita',
+        hiddenTraps: getCountryHiddenTraps('VN', c.conditions),
+      }));
+      saveAllergyCards(enriched, country.code);
+      setSavedCards(enriched);
+      handleSelectCard(enriched[0]);
+      showNotice('Fichas de ejemplo cargadas.');
+      return;
+    }
+
+    setIsGeneratingCard(true);
+    setGeneratingLabel(`Preparando ejemplos en ${country.language.nameEs}...`);
+    try {
+      const sampleSpecs = QUICK_ALLERGY_TEMPLATES.slice(0, 2);
+      const builtCards: AllergyCardData[] = [];
+      for (let i = 0; i < sampleSpecs.length; i++) {
+        const spec = sampleSpecs[i];
+        const card = await fetchLocalizedAllergyCard(spec.conditions, spec.personName, {
+          severity: spec.severity,
+          crossContamination: spec.crossContamination,
+          carriesEpiPen: spec.carriesEpiPen,
+          existingId: `card-${country.code.toLowerCase()}-sample-${i + 1}`,
+        });
+        builtCards.push(card);
+      }
+      saveAllergyCards(builtCards, country.code);
+      setSavedCards(builtCards);
+      handleSelectCard(builtCards[0]);
+      showNotice(`Fichas de ejemplo listas en ${country.language.nameEs.toLowerCase()}.`);
+    } finally {
+      setIsGeneratingCard(false);
+      setGeneratingLabel('');
+    }
   };
 
   const handleCopyText = (text: string) => {
@@ -1265,13 +1617,29 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleDownloadPng = () => {
+    if (!currentCard) return;
+    const dataUrl = renderAllergyCardToPngDataUrl(currentCard, country);
+    if (!dataUrl) return;
+    const link = document.createElement('a');
+    const safeName = (currentCard.personName || 'alergia')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-');
+    link.download = `ficha-alergia-${country.code.toLowerCase()}-${safeName}.png`;
+    link.href = dataUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showNotice('Imagen guardada para llevar en tu galería sin conexión.');
+  };
+
   const handleToggleAudio = (text: string) => {
     const audioId = `allergy-${currentCard?.id || 'main'}`;
     if (speakingState.isSpeaking && speakingState.speakingId === audioId) {
       stopAllSpeech();
       return;
     }
-    speakVietnamese(text, audioId);
+    speakLocalLanguage(text, country.language.bcp47, audioId);
   };
 
   // Combined list of base presets + dynamically added custom items
@@ -1279,105 +1647,126 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
     return [...customPresets, ...BASE_PRESET_RESTRICTIONS];
   }, [customPresets]);
 
+  const labelTransform = React.useCallback(
+    (label: string) => cleanPresetLabelForCountry(label, isVietnam),
+    [isVietnam]
+  );
+
   const filteredPresets = useMemo(() => {
-    return allAvailablePresets.filter((p) => {
-      return selectedCategoryTab === 'todos' || p.category === selectedCategoryTab;
-    });
-  }, [allAvailablePresets, selectedCategoryTab]);
+    return filterAllergenPresets(allAvailablePresets, presetSearch, selectedCategoryTab, labelTransform);
+  }, [allAvailablePresets, presetSearch, selectedCategoryTab, labelTransform]);
 
   const CATEGORY_TABS = [
     { id: 'todos', label: 'Todos' },
-    { id: 'frecuentes', label: '⭐ Más Frecuentes' },
-    { id: 'frutos_secos', label: '🥜 Frutos Secos' },
-    { id: 'marisco_pescado', label: '🦐 Marisco & Pescado' },
-    { id: 'granos_gluten', label: '🌾 Gluten & Granos' },
-    { id: 'lacteos_huevos', label: '🥛 Lácteos & Huevos' },
-    { id: 'frutas_verduras', label: '🥗 Verduras & Frutas' },
-    { id: 'especias_hierbas', label: '🧂 Especias & MSG' },
-    { id: 'carnes', label: '🥩 Carnes' },
-    { id: 'dietas', label: '🌱 Dietas' },
+    { id: 'frecuentes', label: 'Frecuentes' },
+    { id: 'frutos_secos', label: 'Frutos secos' },
+    { id: 'marisco_pescado', label: 'Marisco y pescado' },
+    { id: 'granos_gluten', label: 'Gluten y granos' },
+    { id: 'lacteos_huevos', label: 'Lácteos y huevos' },
+    { id: 'frutas_verduras', label: 'Frutas y verduras' },
+    { id: 'especias_hierbas', label: 'Especias y MSG' },
+    { id: 'carnes', label: 'Carnes' },
+    { id: 'dietas', label: 'Dietas' },
   ];
 
+  const activeSeverityMeta = getSeverityMeta(currentCard?.severity);
+  const cardMatchesCountry = currentCard ? isCardTranslatedForCountry(currentCard, country) : true;
+  const activeHiddenTraps = useMemo(() => {
+    if (!currentCard) return [];
+    if (cardMatchesCountry && currentCard.hiddenTraps && currentCard.hiddenTraps.length > 0) {
+      return currentCard.hiddenTraps;
+    }
+    return getCountryHiddenTraps(country.code, currentCard.conditions || []);
+  }, [currentCard, cardMatchesCountry, country.code]);
+
+  const waiterPhrases = useMemo(() => {
+    const base = getWaiterConfirmationPhrases(country.language.code);
+    if (currentCard && cardMatchesCountry) {
+      return {
+        questionLocal: currentCard.waiterQuestionLocal || base.questionLocal,
+        questionEs: base.questionEs,
+        yesLocal: currentCard.waiterYesLocal || base.yesLocal,
+        noLocal: currentCard.waiterNoLocal || base.noLocal,
+      };
+    }
+    return base;
+  }, [country.language.code, currentCard, cardMatchesCountry]);
+
+  const englishBackupText = useMemo(() => {
+    if (!currentCard) return '';
+    return (
+      currentCard.englishBackup ||
+      buildEnglishBackupCard(
+        currentCard.conditions || [],
+        currentCard.severity || 'severe',
+        currentCard.crossContamination ?? true,
+        Boolean(currentCard.carriesEpiPen),
+        country.emergency.ambulance
+      )
+    );
+  }, [currentCard, country.emergency.ambulance]);
+
+  const fullscreenFontClass =
+    fullscreenZoom === 0
+      ? 'text-lg sm:text-2xl leading-relaxed'
+      : fullscreenZoom === 2
+      ? 'text-2xl sm:text-4xl leading-snug'
+      : 'text-xl sm:text-3xl leading-snug';
+
   return (
-    <div className="space-y-4 max-w-4xl w-full mx-auto min-w-0">
-      {/* 1. Header Banner (100% Spanish) */}
-      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#D7DFDA] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-full bg-[#FDF2F2] border border-[#F5C6C8] flex items-center justify-center text-[#C2272D] shrink-0">
-            <ShieldAlert className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="font-serif font-bold text-base sm:text-lg text-[#11221E] tracking-tight">
-              Tarjetas de Alergias & Dietas
-            </h3>
-            <p className="text-xs text-[#4E635D]">
-              Genera tarjetas médicas en vietnamita para enseñar a camareros y cocineros
-            </p>
-          </div>
-        </div>
-
-        {savedCards.length > 0 && !isEditing && (
-          <button
-            type="button"
-            onClick={handleStartNewCard}
-            className="px-3.5 py-2 rounded-xl bg-[#C2272D] hover:bg-[#A61E24] active:scale-95 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Nueva tarjeta</span>
-          </button>
-        )}
-      </div>
-
-      {/* 2. Traveler Profiles / Saved Cards Switcher */}
+    <div className="space-y-5 w-full min-w-0">
+      {/* 1. Saved Traveler Profiles Switcher & New Card Action */}
       {savedCards.length > 0 && (
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-[#D7DFDA] space-y-2.5">
-          <div className="flex items-center justify-between text-xs text-[#4E635D]">
-            <div className="flex items-center gap-1.5 font-semibold text-[#11221E]">
-              <User className="w-4 h-4 text-[#C2272D]" />
-              <span>Tus tarjetas guardadas ({savedCards.length})</span>
-            </div>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar touch-pan-x flex-1 min-w-0">
+            {savedCards.map((card) => {
+              const isActive = activeCardId === card.id && !isEditing;
+              const sev = getSeverityMeta(card.severity);
+              return (
+                <button
+                  type="button"
+                  key={card.id}
+                  onClick={() => handleSelectCard(card)}
+                  className={`min-h-[38px] flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                    isActive
+                      ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                      : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
+                  }`}
+                >
+                  <span>{getAllergenEmoji((card.conditions || [])[0] || '')}</span>
+                  <span>{card.personName || card.title}</span>
+                  <span
+                    className={`text-[11px] font-medium tabular-nums ${
+                      isActive
+                        ? 'text-white/75 dark:text-[#111113]/70'
+                        : sev.toneClass
+                    }`}
+                  >
+                    · {card.conditions?.length || 1}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={handleResetDefaults}
-              className="text-[11px] text-[#4E635D] hover:text-[#11221E] underline cursor-pointer"
+              disabled={isGeneratingCard}
+              className="text-xs font-medium text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] underline underline-offset-2 cursor-pointer shrink-0 disabled:opacity-50"
             >
               Cargar ejemplos
             </button>
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar touch-pan-x">
-            {savedCards.map((card) => {
-              const isActive = activeCardId === card.id && !isEditing;
-              return (
-                <div
-                  key={card.id}
-                  onClick={() => handleSelectCard(card)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 select-none ${
-                    isActive
-                      ? 'bg-[#11221E] text-white border-[#11221E]'
-                      : 'bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border-[#D7DFDA]'
-                  }`}
-                >
-                  <div className={`w-2 h-2 rounded-full shrink-0 ${isActive ? 'bg-[#F87171]' : 'bg-[#9DB0A8]'}`} />
-                  <span className="font-semibold whitespace-nowrap">
-                    {card.personName || card.title}
-                  </span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-semibold tabular-nums ${
-                      isActive ? 'bg-white/15 text-[#FCA5A5]' : 'bg-white text-[#4E635D] border border-[#D7DFDA]'
-                    }`}
-                  >
-                    {card.conditions?.length || 1}
-                  </span>
-                </div>
-              );
-            })}
-
-            {activeCardId === 'new' && isEditing && (
-              <div className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FDF2F2] border border-[#F5C6C8] text-[#C2272D] font-semibold text-xs shrink-0">
-                <Sparkles className="w-3.5 h-3.5 text-[#C2272D]" />
-                <span>Creando nueva tarjeta...</span>
-              </div>
+            {!isEditing && (
+              <button
+                type="button"
+                onClick={handleStartNewCard}
+                className="min-h-[38px] px-4 py-1.5 rounded-full bg-[#E5484D] hover:bg-[#D1383D] active:scale-95 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>Nueva ficha</span>
+              </button>
             )}
           </div>
         </div>
@@ -1385,302 +1774,523 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
 
       {/* Toast Notification */}
       {saveToast && (
-        <div className="bg-[#EAF5F1] text-[#11221E] border border-[#CBE4DB] px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-xs font-semibold animate-fade-in">
+        <div className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-xs font-semibold animate-fade-in">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#0F6251] shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{saveToast}</span>
           </div>
-          <button type="button" onClick={() => setSaveToast(null)} className="text-[#0F6251] hover:text-[#11221E] p-1 cursor-pointer">
+          <button
+            type="button"
+            onClick={() => setSaveToast(null)}
+            className="text-emerald-700 dark:text-emerald-300 hover:opacity-75 p-1 cursor-pointer"
+            aria-label="Cerrar aviso"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* EMPTY STATE (When all cards have been deleted) */}
+      {/* Cross-Country Portability Banner */}
+      {currentCard && !isEditing && !cardMatchesCountry && (
+        <div className="bg-[#FFFBEB] dark:bg-[#241B0B] border border-[#F3D590] dark:border-[#5C4415] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <Languages className="w-5 h-5 text-[#B45309] dark:text-[#FCD34D] shrink-0 mt-0.5" />
+            <div className="text-xs leading-relaxed text-[#4E3810] dark:text-[#FDE68A]">
+              <p className="font-semibold text-[#18181B] dark:text-[#FEF3C7]">
+                Esta ficha está en {currentCard.languageNameEs || 'otro idioma'} y ahora viajas a {country.nameEs}.
+              </p>
+              <p className="mt-0.5 opacity-90">
+                Puedes adaptarla con un toque a {country.language.nameEs.toLowerCase()} manteniendo tus alérgenos, gravedad y avisos locales.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleAdaptCurrentCardToCountry}
+            disabled={isGeneratingCard}
+            className="min-h-[38px] px-4 py-2 rounded-full bg-[#18181B] dark:bg-[#FCD34D] hover:bg-[#E5484D] dark:hover:bg-[#FBBF24] text-white dark:text-[#111113] font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60"
+          >
+            {isGeneratingCard ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isGeneratingCard
+                ? generatingLabel || `Traduciendo...`
+                : `Traducir a ${country.language.nameEs}`}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* EMPTY STATE WITH 1-TAP QUICK-START TEMPLATES */}
       {savedCards.length === 0 && !isEditing && (
-        <div className="bg-white rounded-2xl p-8 sm:p-12 border border-[#D7DFDA] text-center space-y-4">
-          <div className="w-14 h-14 rounded-full bg-[#FDF2F2] border border-[#F5C6C8] text-[#C2272D] flex items-center justify-center mx-auto">
-            <ShieldAlert className="w-7 h-7" />
-          </div>
-          <div className="max-w-md mx-auto space-y-1">
-            <h4 className="font-serif font-bold text-base sm:text-lg text-[#11221E]">
-              No tienes ninguna tarjeta guardada
-            </h4>
-            <p className="text-xs text-[#4E635D] leading-relaxed">
-              Crea una tarjeta personalizada con tus alergias o restricciones para mostrarla a camareros y cocineros en Vietnam.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+        <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-6 sm:p-8 border border-[#ECECF0] dark:border-[#2B2B33] shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#F0F0F4] dark:border-[#25252C] pb-5">
+            <div className="space-y-1 max-w-xl">
+              <h4 className="font-display font-bold text-lg sm:text-xl text-[#18181B] dark:text-[#F4F4F5]">
+                Crea tu ficha médica para {country.nameEs}
+              </h4>
+              <p className="text-xs sm:text-sm text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
+                Elige una plantilla rápida en {country.language.nameEs.toLowerCase()} o configura tus alérgenos exactos, nivel de gravedad y aviso de contaminación cruzada.
+              </p>
+            </div>
+
             <button
               type="button"
               onClick={handleStartNewCard}
-              className="px-5 py-2.5 rounded-xl bg-[#C2272D] hover:bg-[#A61E24] active:scale-95 text-white font-semibold text-xs flex items-center gap-2 transition-colors cursor-pointer"
+              disabled={isGeneratingCard}
+              className="min-h-[42px] px-5 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] active:scale-95 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60"
             >
               <Plus className="w-4 h-4" />
-              <span>Crear mi primera tarjeta</span>
+              <span>Crear ficha personalizada</span>
             </button>
-            <button
-              type="button"
-              onClick={handleResetDefaults}
-              className="px-4 py-2.5 rounded-xl bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] font-semibold text-xs transition-colors cursor-pointer"
-            >
-              Cargar ejemplos
-            </button>
+          </div>
+
+          {isGeneratingCard && (
+            <div className="p-4 rounded-xl bg-[#F5F5F7] dark:bg-[#232329] border border-[#ECECF0] dark:border-[#2B2B33] flex items-center gap-3 text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#E5484D] dark:text-[#F06469] shrink-0" />
+              <span>{generatingLabel || `Generando ficha en ${country.language.nameEs}...`}</span>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <div className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA]">
+              Inicio rápido en 1 toque ({country.flag} {country.language.nameEs})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {QUICK_ALLERGY_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  disabled={isGeneratingCard}
+                  onClick={() => handleCreateFromTemplate(tpl)}
+                  className="text-left p-4 rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] bg-[#FAFAFB] dark:bg-[#202026] hover:border-[#E5484D]/60 hover:bg-white dark:hover:bg-[#26262E] transition-colors cursor-pointer flex items-start gap-3 disabled:opacity-50"
+                >
+                  <span className="text-2xl shrink-0 leading-none mt-0.5">{tpl.emoji}</span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#18181B] dark:text-[#F4F4F5] leading-snug">
+                      {tpl.label}
+                    </div>
+                    <div className="text-xs text-[#63636B] dark:text-[#A1A1AA] mt-1">
+                      {tpl.subtitle}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* 3. MAIN RESTAURANT CARD VIEW (CLEAR SEPARATION OF LANGUAGES) */}
+      {/* 3. MAIN RESTAURANT CARD VIEW */}
       {currentCard && !isEditing && (
-        <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#D7DFDA] space-y-5">
-          {/* Card Top Action Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E3E8E5] pb-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-[#C2272D] uppercase tracking-wider">
-                  {currentCard.personName || 'Mi Tarjeta'}
+        <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-5 sm:p-6 border border-[#ECECF0] dark:border-[#2B2B33] shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none space-y-5">
+          {/* Card Top Header + Action Bar */}
+          <div className="flex flex-col gap-3.5 border-b border-[#F0F0F4] dark:border-[#25252C] pb-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-xs">
+                <span className={`font-bold ${activeSeverityMeta.toneClass}`}>
+                  {activeSeverityMeta.shortLabel}
                 </span>
-                <span className="text-[11px] text-[#9DB0A8]">·</span>
-                <span className="text-xs text-[#4E635D] font-medium">
-                  {currentCard.conditions?.length || 1} restricción(es)
+                <span aria-hidden="true" className="text-[#A1A1AA]">·</span>
+                <span className="font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+                  {currentCard.personName || 'Mi Ficha'}
                 </span>
+                {currentCard.crossContamination && (
+                  <>
+                    <span aria-hidden="true" className="text-[#A1A1AA]">·</span>
+                    <span className="text-[#63636B] dark:text-[#A1A1AA]">Sin contaminación cruzada</span>
+                  </>
+                )}
+                {currentCard.carriesEpiPen && (
+                  <>
+                    <span aria-hidden="true" className="text-[#A1A1AA]">·</span>
+                    <span className="font-semibold text-[#E5484D] dark:text-[#F06469]">Lleva EpiPen</span>
+                  </>
+                )}
               </div>
-              <h3 className="text-lg sm:text-xl font-serif font-bold text-[#11221E] mt-0.5">
+
+              <h3 className="text-lg sm:text-xl font-display font-bold text-[#18181B] dark:text-[#F4F4F5]">
                 {currentCard.title || 'Aviso de Alergia Alimentaria'}
               </h3>
+
+              {/* Visual Allergen Pictogram Summary */}
+              <div className="flex items-center flex-wrap gap-x-3 gap-y-1 pt-1 text-xs text-[#63636B] dark:text-[#A1A1AA]">
+                {(currentCard.conditions || []).map((cond) => (
+                  <span key={cond} className="inline-flex items-center gap-1 font-medium text-[#18181B] dark:text-[#F4F4F5]">
+                    <span>{getAllergenEmoji(cond)}</span>
+                    <span>{cond}</span>
+                  </span>
+                ))}
+              </div>
             </div>
 
             {/* Quick Actions Bar */}
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Fullscreen Waiter Mode */}
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
               <button
                 type="button"
-                onClick={() => setIsFullscreenMode(true)}
-                className="flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl bg-[#11221E] text-white hover:bg-[#0F6251] active:scale-95 transition-colors cursor-pointer"
-                title="Mostrar en pantalla completa al camarero o cocinero"
+                onClick={() => {
+                  setWaiterConfirmation(null);
+                  setIsFullscreenMode(true);
+                }}
+                className="min-h-[40px] flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] hover:bg-[#E5484D] dark:hover:bg-[#E5484D] dark:hover:text-white active:scale-95 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Maximize2 className="w-3.5 h-3.5 text-[#FCA5A5]" />
-                <span>Pantalla grande</span>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Modo camarero</span>
               </button>
 
-              {/* Audio Pronunciation */}
               <button
                 type="button"
                 onClick={() => handleToggleAudio(currentCard.vietnameseLarge)}
-                className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full border transition-colors cursor-pointer active:scale-95 ${
+                className={`min-h-[40px] flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-full border transition-colors cursor-pointer active:scale-95 whitespace-nowrap ${
                   speakingState.isSpeaking && speakingState.speakingId === `allergy-${currentCard.id}`
-                    ? 'bg-[#C2272D] text-white border-[#C2272D]'
-                    : 'bg-[#FDF2F2] hover:bg-[#FCE5E6] text-[#C2272D] border-[#F5C6C8]'
+                    ? 'bg-[#E5484D] text-white border-[#E5484D]'
+                    : 'bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#FFE4E6] dark:hover:bg-[#3A1A1E] text-[#E5484D] dark:text-[#F06469] border-[#FECDD3] dark:border-[#542228]'
                 }`}
-                title="Escuchar pronunciación en voz alta en vietnamita"
+                title={`Escuchar en ${country.language.nameEs.toLowerCase()}`}
               >
                 <AudioWaveIndicator
                   isPlaying={speakingState.isSpeaking && speakingState.speakingId === `allergy-${currentCard.id}`}
                   size="sm"
-                  colorClass={speakingState.isSpeaking && speakingState.speakingId === `allergy-${currentCard.id}` ? 'text-white' : 'text-[#C2272D]'}
+                  colorClass={
+                    speakingState.isSpeaking && speakingState.speakingId === `allergy-${currentCard.id}`
+                      ? 'text-white'
+                      : 'text-[#E5484D] dark:text-[#F06469]'
+                  }
                 />
                 <span>
-                  {speakingState.isSpeaking && speakingState.speakingId === `allergy-${currentCard.id}` ? 'Hablando...' : 'Pronunciar'}
+                  {speakingState.isSpeaking && speakingState.speakingId === `allergy-${currentCard.id}`
+                    ? 'Hablando...'
+                    : 'Escuchar'}
                 </span>
               </button>
 
-              {/* Edit Card */}
+              <button
+                type="button"
+                onClick={handleDownloadPng}
+                className="min-h-[40px] flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] transition-colors cursor-pointer whitespace-nowrap"
+                title="Descargar imagen PNG para llevar en tu galería sin conexión"
+              >
+                <Download className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA]" />
+                <span>Guardar PNG</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleStartEditCurrentCard}
-                className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] transition-colors cursor-pointer border border-[#D7DFDA] active:scale-95"
-                title="Modificar los alérgenos o el nombre de esta tarjeta"
+                className="min-h-[40px] flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Edit3 className="w-3.5 h-3.5 text-[#4E635D]" />
+                <Edit3 className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA]" />
                 <span>Editar</span>
               </button>
 
-              {/* Copy Text */}
               <button
                 type="button"
-                onClick={() => handleCopyText(`${currentCard.vietnameseLarge}\n\n${currentCard.emergencyNote || ''}`)}
-                className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] transition-colors cursor-pointer border border-[#D7DFDA] active:scale-95"
-                title="Copiar texto en vietnamita"
+                onClick={() =>
+                  handleCopyText(`${currentCard.vietnameseLarge}\n\n${currentCard.emergencyNote || ''}`)
+                }
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] transition-colors cursor-pointer"
+                title="Copiar texto"
+                aria-label="Copiar texto"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-[#0F6251]" /> : <Copy className="w-3.5 h-3.5 text-[#4E635D]" />}
-                <span>{copied ? 'Copiado' : 'Copiar'}</span>
+                {copied ? (
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="w-4 h-4 text-[#63636B] dark:text-[#A1A1AA]" />
+                )}
               </button>
 
-              {/* Delete Card Button */}
               <button
                 type="button"
                 onClick={() => setDeleteConfirmCardId(currentCard.id)}
-                className="p-2 rounded-full text-[#6B7E78] hover:text-[#C2272D] hover:bg-[#FDF2F2] transition-colors cursor-pointer"
-                title="Eliminar esta tarjeta"
-                aria-label="Eliminar esta tarjeta"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#71717A] hover:text-[#E5484D] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] transition-colors cursor-pointer"
+                title="Eliminar ficha"
+                aria-label="Eliminar ficha"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Section A: Pure Vietnamese Card for the Chef */}
-          <div className="bg-[#FDF2F2] rounded-2xl p-5 sm:p-6 border-2 border-[#C2272D]/40 space-y-3">
-            <div className="flex items-center justify-between text-xs font-bold text-[#9B1C22] border-b border-[#F5C6C8] pb-2.5">
-              <span className="flex items-center gap-1.5 uppercase tracking-wider">
-                <AlertTriangle className="w-4 h-4 text-[#C2272D]" />
-                <span>Para mostrar al personal del restaurante (Vietnamita)</span>
-              </span>
-              <span className="text-[11px] text-[#9B1C22]/75 font-medium">Tiếng Việt</span>
+          {/* Section A: Local Language Card for Kitchen & Waiter */}
+          <div
+            className={`${activeSeverityMeta.bannerBg} rounded-2xl p-5 sm:p-6 border ${activeSeverityMeta.borderAccent}/35 space-y-3.5`}
+          >
+            <div className="flex items-center justify-between gap-3 flex-wrap border-b border-black/10 dark:border-white/10 pb-3">
+              <div className={`flex items-center gap-2 text-xs font-bold ${activeSeverityMeta.toneClass}`}>
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Para enseñar en el restaurante · {currentCard.languageNameEs || country.language.nameEs}
+                </span>
+              </div>
+
+              {country.language.code !== 'en' && (
+                <button
+                  type="button"
+                  onClick={() => setShowBilingualOnCard((v) => !v)}
+                  className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] bg-white/80 dark:bg-black/25 hover:bg-white dark:hover:bg-black/40 border border-black/10 dark:border-white/15 px-3 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {showBilingualOnCard ? 'Ocultar inglés' : '+ Mostrar respaldo en inglés'}
+                </button>
+              )}
             </div>
 
-            {/* Authentic, Unmixed Vietnamese Warning Statement */}
-            <div className="text-base sm:text-lg font-bold text-[#11221E] leading-relaxed font-sans whitespace-pre-line">
+            <div className="text-base sm:text-lg font-bold text-[#18181B] dark:text-[#F4F4F5] leading-relaxed font-sans whitespace-pre-line">
               {currentCard.vietnameseLarge}
             </div>
-          </div>
 
-          {/* Section B: Spanish Explanation for the Traveler */}
-          <div className="bg-[#F4F6F3] rounded-2xl p-4 border border-[#E3E8E5] space-y-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#11221E]">
-              <BookOpen className="w-4 h-4 text-[#0F6251]" />
-              <span>¿Qué le estás diciendo al cocinero? (Español)</span>
-            </div>
-            <p className="text-xs text-[#4E635D] leading-relaxed">
-              Le estás advirtiendo formalmente de que padeces una alergia o intolerancia alimentaria severa a:{' '}
-              <strong className="text-[#11221E] font-semibold">{currentCard.conditions?.join(', ')}</strong>.
-              La tarjeta le solicita explícitamente no incluir estos ingredientes, no reutilizar aceite donde se hayan cocinado y no usar caldos que contengan estos productos.
-            </p>
-          </div>
-
-          {/* Section C: Phonetic Guide for Speaking */}
-          {currentCard.phonetic && (
-            <div className="bg-[#EAF5F1]/75 rounded-2xl p-3.5 border border-[#CBE4DB] text-xs text-[#11221E] space-y-1">
-              <div className="font-semibold text-[#0F6251] flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
-                <span>Pronunciación fonética (para leer en voz alta)</span>
+            {showBilingualOnCard && country.language.code !== 'en' && (
+              <div className="pt-3.5 border-t border-black/10 dark:border-white/10 space-y-1.5">
+                <div className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA]">
+                  Respaldo en inglés (English backup)
+                </div>
+                <div className="text-xs sm:text-sm text-[#18181B] dark:text-[#E4E4E7] leading-relaxed whitespace-pre-line">
+                  {englishBackupText}
+                </div>
               </div>
-              <p className="font-mono text-[#11221E] text-xs sm:text-sm font-semibold leading-relaxed">
-                "{currentCard.phonetic}"
-              </p>
+            )}
+          </div>
+
+          {/* Section B: Hidden Local Culinary Traps */}
+          {activeHiddenTraps.length > 0 && (
+            <div className="bg-[#FFFBEB] dark:bg-[#231B0C] rounded-2xl p-4 sm:p-5 border border-[#F3D590] dark:border-[#5C4415] space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#92400E] dark:text-[#FCD34D]">
+                <Flame className="w-4 h-4 shrink-0" />
+                <span>Ojo en {country.nameEs}: dónde suelen esconderse estos ingredientes</span>
+              </div>
+              <ul className="space-y-1.5 text-xs sm:text-sm text-[#4E3810] dark:text-[#FDE68A] leading-relaxed list-disc pl-5">
+                {activeHiddenTraps.map((trap) => (
+                  <li key={trap}>{trap}</li>
+                ))}
+              </ul>
             </div>
           )}
 
-          {/* Section D: Dual-Column Breakdown (Prohibited vs Safe Foods) */}
+          {/* Section C: Phonetic Guide + Spanish Meaning */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Prohibited Items Column */}
-            <div className="bg-[#FDF2F2]/75 rounded-2xl p-4 border border-[#F5C6C8] space-y-2.5">
-              <div className="flex items-center justify-between text-xs font-bold text-[#9B1C22]">
-                <span>Ingredientes prohibidos ({currentCard.forbiddenIngredients?.length || 0})</span>
-                <span className="text-[10px] text-[#C2272D] font-semibold">Tiếng Việt</span>
+            <div className="bg-[#F5F5F7] dark:bg-[#232329] rounded-2xl p-4 space-y-1.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+                <BookOpen className="w-4 h-4 text-[#E5484D] dark:text-[#F06469]" />
+                <span>Resumen en español</span>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {(currentCard.forbiddenIngredients || []).map((item) => (
-                  <span
-                    key={item}
-                    className="bg-[#C2272D] text-white font-semibold text-xs px-3 py-1.5 rounded-xl"
-                  >
-                    {item}
-                  </span>
-                ))}
-              </div>
+              <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
+                Indicas {currentCard.severity === 'diet' ? 'tu preferencia dietética' : currentCard.severity === 'intolerance' ? 'tu intolerancia médica' : 'una alergia alimentaria grave'} respecto a{' '}
+                <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">
+                  {currentCard.conditions?.join(', ')}
+                </strong>
+                {currentCard.crossContamination
+                  ? ', pidiendo no reutilizar aceites ni utensilios y revisar salsas y caldos.'
+                  : ', pidiendo excluirlos de ingredientes y salsas.'}
+              </p>
             </div>
 
-            {/* Safe Dishes Recommendations Column */}
-            <div className="bg-[#EAF5F1]/75 rounded-2xl p-4 border border-[#CBE4DB] space-y-2.5">
-              <div className="flex items-center justify-between text-xs font-bold text-[#0F6251]">
-                <span>Platos habitualmente seguros</span>
-                <span className="text-[10px] text-[#0F6251] font-semibold">Món gợi ý</span>
+            {currentCard.phonetic && (
+              <div className="bg-[#F5F5F7] dark:bg-[#232329] rounded-2xl p-4 space-y-1.5">
+                <div className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
+                  Cómo decirlo en voz alta
+                </div>
+                <p className="text-[#18181B] dark:text-[#F4F4F5] text-xs sm:text-sm font-medium leading-relaxed">
+                  «{currentCard.phonetic}»
+                </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+            )}
+          </div>
+
+          {/* Section D: Forbidden Ingredients vs Safe Local Dishes */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-[#FFF1F2]/75 dark:bg-[#241315] rounded-2xl p-4 border border-[#FECDD3] dark:border-[#542228] space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold text-[#9F1239] dark:text-[#FDA4AF]">
+                <span>Ingredientes prohibidos ({currentCard.forbiddenIngredients?.length || 0})</span>
+                <span className="font-medium opacity-80">
+                  {currentCard.languageNameEs || country.language.nameEs}
+                </span>
+              </div>
+              <ul className="space-y-1.5">
+                {(currentCard.forbiddenIngredients || []).map((item) => (
+                  <li
+                    key={item}
+                    className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#18181B] dark:text-[#FDE8E8] bg-white/85 dark:bg-black/25 border border-[#FECDD3]/70 dark:border-[#542228] rounded-xl px-3 py-2"
+                  >
+                    <span className="shrink-0">{getAllergenEmoji(item)}</span>
+                    <span className="break-words">{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="bg-emerald-50/75 dark:bg-emerald-950/25 rounded-2xl p-4 border border-emerald-200 dark:border-emerald-900/60 space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                <span>Opciones habitualmente seguras</span>
+                <span className="font-medium opacity-80">Consultar siempre</span>
+              </div>
+              <ul className="space-y-1.5">
                 {(currentCard.allowedFoods && currentCard.allowedFoods.length > 0
                   ? currentCard.allowedFoods
-                  : ['Cơm trắng (Arroz blanco)', 'Trứng chiên (Tortilla)', 'Thịt luộc (Carne hervida)', 'Rau luộc (Verduras hervidas)']
+                  : ['Arroz blanco simple', 'Verduras al vapor sin salsas', 'Pescado o carne a la plancha sin aderezos']
                 ).map((food) => (
-                  <span
+                  <li
                     key={food}
-                    className="bg-white border border-[#CBE4DB] text-[#11221E] font-medium text-xs px-3 py-1.5 rounded-xl"
+                    className="flex items-center gap-2 text-xs sm:text-sm font-medium text-[#18181B] dark:text-emerald-100 bg-white/85 dark:bg-black/25 border border-emerald-200/70 dark:border-emerald-900/60 rounded-xl px-3 py-2"
                   >
-                    {food}
-                  </span>
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="break-words">{food}</span>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           </div>
 
-          {/* Section E: Emergency Medical Note */}
-          <div className="text-xs text-[#9B1C22] bg-[#FDF2F2] p-4 rounded-2xl border border-[#F5C6C8] flex items-start gap-3">
-            <HeartPulse className="w-5 h-5 text-[#C2272D] shrink-0 mt-0.5" />
-            <div className="leading-relaxed space-y-1">
-              <span className="font-semibold">{currentCard.emergencyNote}</span>
-              <div className="text-[#4E635D] text-[11px] pt-0.5">
-                Teléfono de ambulancia y emergencias médicas en Vietnam: <strong className="text-[#C2272D] font-bold underline">115</strong>
+          {/* Section E: Emergency Medical Footer with Tap-to-Call */}
+          <div className="bg-[#F5F5F7] dark:bg-[#232329] p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <HeartPulse className="w-5 h-5 text-[#E5484D] dark:text-[#F06469] shrink-0 mt-0.5" />
+              <div className="text-xs leading-relaxed text-[#18181B] dark:text-[#F4F4F5] space-y-0.5">
+                <p className="font-semibold">{currentCard.emergencyNote}</p>
+                <p className="text-[#63636B] dark:text-[#A1A1AA]">
+                  Emergencias médicas en {country.nameEs}: {country.emergency.ambulance}
+                </p>
               </div>
             </div>
+            <a
+              href={`tel:${country.emergency.ambulance}`}
+              className="min-h-[40px] px-4 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Llamar {country.emergency.ambulance}</span>
+            </a>
           </div>
         </div>
       )}
 
-      {/* 4. INTUITIVE CREATOR & EDITOR PANEL */}
+      {/* 4. CREATOR & EDITOR PANEL */}
       {isEditing && (
-        <div className="bg-white rounded-2xl p-5 sm:p-6 border-2 border-[#C2272D]/50 space-y-6">
+        <div className="bg-white dark:bg-[#1A1A1E] rounded-2xl p-5 sm:p-6 border border-[#ECECF0] dark:border-[#2B2B33] space-y-6">
           {/* Editor Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E3E8E5] pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#F0F0F4] dark:border-[#25252C] pb-4">
             <div>
-              <h4 className="font-serif font-bold text-lg text-[#11221E]">
-                {activeCardId === 'new' ? 'Crear nueva tarjeta de alergia' : `Editar tarjeta: "${personName}"`}
+              <h4 className="font-display font-bold text-lg text-[#18181B] dark:text-[#F4F4F5]">
+                {activeCardId === 'new' ? 'Crear ficha médica' : `Editar ficha: ${personName}`}
               </h4>
-              <p className="text-xs text-[#4E635D] mt-0.5">
-                Marca los ingredientes en la lista o añade otros abajo para generar tu tarjeta en vietnamita
+              <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
+                Se traducirá automáticamente a {country.language.nameEs.toLowerCase()} y viajará contigo si cambias de país.
               </p>
             </div>
 
-            {/* Profile Name Input */}
             <div className="flex items-center gap-2">
-              <label htmlFor="card-person-name" className="text-xs font-semibold text-[#11221E] whitespace-nowrap">
-                Viajero:
+              <label
+                htmlFor="card-person-name"
+                className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] whitespace-nowrap"
+              >
+                Nombre:
               </label>
               <input
                 id="card-person-name"
                 type="text"
                 value={personName}
                 onChange={(e) => setPersonName(e.target.value)}
-                placeholder="Ej. Mi Tarjeta, Niños..."
-                className="text-xs font-semibold px-3 py-2 rounded-xl border border-[#D7DFDA] bg-[#F4F6F3] focus:bg-white text-[#11221E] focus:outline-none focus:border-[#0F6251] w-44"
+                placeholder="Ej. Ana, Niños, Mi ficha..."
+                className="min-h-[40px] text-xs font-semibold px-3.5 py-2 rounded-xl border border-[#E7E7EC] dark:border-[#2B2B33] bg-[#F5F5F7] dark:bg-[#232329] focus:bg-white dark:focus:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] w-44"
               />
             </div>
           </div>
 
-          {/* Selected Restrictions Tray */}
+          {/* Step A: Severity & Safety Switches */}
+          <div className="space-y-3">
+            <div className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+              1. Nivel de gravedad y protocolo en cocina
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {SEVERITY_OPTIONS.map((opt) => {
+                const active = severity === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setSeverity(opt.id);
+                      if (opt.id === 'diet') {
+                        setCarriesEpiPen(false);
+                      }
+                    }}
+                    className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
+                      active
+                        ? `${opt.bannerBg} ${opt.borderAccent} ring-1 ring-current/15`
+                        : 'bg-[#FAFAFB] dark:bg-[#202026] border-[#ECECF0] dark:border-[#2B2B33] hover:border-[#D4D4DC]'
+                    }`}
+                  >
+                    <div className={`text-xs font-bold ${active ? opt.toneClass : 'text-[#18181B] dark:text-[#F4F4F5]'}`}>
+                      {opt.label}
+                    </div>
+                    <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] mt-1 leading-snug">
+                      {opt.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <label className="min-h-[40px] inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border border-[#ECECF0] dark:border-[#2B2B33] bg-[#FAFAFB] dark:bg-[#202026] text-xs font-medium text-[#18181B] dark:text-[#F4F4F5] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={crossContamination}
+                  onChange={(e) => setCrossContamination(e.target.checked)}
+                  className="accent-[#E5484D] w-4 h-4 rounded"
+                />
+                <span>Evitar contaminación cruzada (aceite, plancha y utensilios)</span>
+              </label>
+
+              {severity === 'severe' && (
+                <label className="min-h-[40px] inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border border-[#FECDD3] dark:border-[#542228] bg-[#FFF1F2]/70 dark:bg-[#2A1619] text-xs font-medium text-[#9F1239] dark:text-[#FDA4AF] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={carriesEpiPen}
+                    onChange={(e) => setCarriesEpiPen(e.target.checked)}
+                    className="accent-[#E5484D] w-4 h-4 rounded"
+                  />
+                  <Syringe className="w-3.5 h-3.5 shrink-0" />
+                  <span>Llevo autoinyector de adrenalina (EpiPen)</span>
+                </label>
+              )}
+            </div>
+          </div>
+
+          {/* Step B: Selected Restrictions Tray */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-semibold text-[#11221E]">
-              <span className="flex items-center gap-1.5">
-                <ShieldAlert className="w-4 h-4 text-[#C2272D]" />
-                <span>Restricciones seleccionadas ({selectedConditions.length})</span>
-              </span>
+            <div className="flex items-center justify-between text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+              <span>2. Ingredientes o restricciones seleccionados ({selectedConditions.length})</span>
               {selectedConditions.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelectedConditions([])}
-                  className="text-[#4E635D] hover:text-[#C2272D] text-xs font-normal cursor-pointer"
+                  className="text-[#63636B] dark:text-[#A1A1AA] hover:text-[#E5484D] text-xs font-medium cursor-pointer"
                 >
-                  Limpiar todas
+                  Limpiar todos
                 </button>
               )}
             </div>
 
             {selectedConditions.length === 0 ? (
-              <div className="p-4 rounded-2xl border-2 border-dashed border-[#F5C6C8] bg-[#FDF2F2]/50 text-center text-xs text-[#9B1C22] font-medium">
-                Toca las opciones inferiores o añade un ingrediente nuevo abajo para incluirlo en tu tarjeta.
+              <div className="p-4 rounded-xl border border-dashed border-[#FECDD3] dark:border-[#542228] bg-[#FFF1F2]/40 dark:bg-[#2A1619]/40 text-center text-xs text-[#9F1239] dark:text-[#FDA4AF]">
+                Marca uno o varios alérgenos en el catálogo inferior o escribe un ingrediente propio.
               </div>
             ) : (
-              <div className="flex flex-wrap gap-2 p-3.5 rounded-2xl bg-[#FDF2F2] border border-[#F5C6C8]">
+              <div className="flex flex-wrap gap-2 p-3 rounded-xl bg-[#FFF1F2] dark:bg-[#241315] border border-[#FECDD3] dark:border-[#542228]">
                 {selectedConditions.map((cond) => (
                   <span
                     key={cond}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#C2272D] text-white font-semibold text-xs"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#E5484D] text-white font-semibold text-xs"
                   >
-                    <Check className="w-3.5 h-3.5" />
+                    <span>{getAllergenEmoji(cond)}</span>
                     <span>{cond}</span>
                     <button
                       type="button"
                       onClick={() => handleRemoveCondition(cond)}
                       className="p-0.5 rounded-full hover:bg-white/20 transition-colors cursor-pointer text-white/85 hover:text-white ml-0.5"
                       title="Quitar alérgeno"
+                      aria-label={`Quitar ${cond}`}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1690,90 +2300,98 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
             )}
           </div>
 
-          {/* Category Tabs Filter */}
-          <div className="space-y-3 pt-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#11221E]">
-                Selecciona alérgenos o alimentos ({filteredPresets.length} disponibles)
-              </span>
-              {selectedCategoryTab !== 'todos' && (
+          {/* Step C: Searchable Allergen Catalog */}
+          <div className="space-y-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={presetSearch}
+                onChange={(e) => setPresetSearch(e.target.value)}
+                placeholder="Buscar alérgeno (ej. cacahuete, sésamo, apio, soja, huevo, vegano...)"
+                className="w-full min-h-[42px] pl-10 pr-9 py-2 rounded-full border border-[#E7E7EC] dark:border-[#2B2B33] bg-[#F5F5F7] dark:bg-[#232329] focus:bg-white dark:focus:bg-[#1A1A1E] text-xs sm:text-sm text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D]"
+              />
+              {presetSearch && (
                 <button
                   type="button"
-                  onClick={() => setSelectedCategoryTab('todos')}
-                  className="text-[11px] text-[#0F6251] hover:underline font-semibold cursor-pointer"
+                  onClick={() => setPresetSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F4F4F5] cursor-pointer"
+                  aria-label="Limpiar búsqueda"
                 >
-                  Ver todos ({allAvailablePresets.length})
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs touch-pan-x">
-              {CATEGORY_TABS.map((tab) => {
-                const count = tab.id === 'todos'
-                  ? allAvailablePresets.length
-                  : allAvailablePresets.filter(p => p.category === tab.id).length;
-                return (
+            {!presetSearch && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs touch-pan-x">
+                {CATEGORY_TABS.map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setSelectedCategoryTab(tab.id)}
-                    className={`px-3 py-1.5 rounded-xl whitespace-nowrap font-semibold transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                    className={`min-h-[34px] px-3 py-1.5 rounded-full whitespace-nowrap font-semibold transition-colors cursor-pointer shrink-0 ${
                       selectedCategoryTab === tab.id
-                        ? 'bg-[#11221E] text-white'
-                        : 'bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#4E635D] border border-[#D7DFDA]'
+                        ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                        : 'bg-[#F5F5F7] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#63636B] dark:text-[#A1A1AA]'
                     }`}
                   >
-                    <span>{tab.label}</span>
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded-md tabular-nums ${selectedCategoryTab === tab.id ? 'bg-white/15 text-[#7BE3C0]' : 'bg-white text-[#4E635D]'}`}>
-                      {count}
-                    </span>
+                    {tab.label}
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
 
-            {/* Presets Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-[420px] overflow-y-auto overscroll-contain pr-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-[340px] overflow-y-auto overscroll-contain pr-1">
               {filteredPresets.map((preset) => {
-                const isSelected = selectedConditions.includes(preset.labelEs);
+                const displayLabel = cleanPresetLabelForCountry(preset.labelEs, isVietnam);
+                const isSelected = selectedConditions.includes(displayLabel);
                 return (
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => handleToggleCondition(preset.labelEs)}
-                    className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer flex items-start gap-2.5 select-none ${
+                    onClick={() => handleToggleCondition(displayLabel)}
+                    className={`min-h-[52px] text-left p-3 rounded-xl border transition-colors cursor-pointer flex items-start gap-2.5 select-none ${
                       isSelected
-                        ? 'bg-[#FDF2F2] border-[#C2272D] text-[#9B1C22] ring-1 ring-[#C2272D]/30'
-                        : 'bg-white border-[#D7DFDA] hover:border-[#0F6251]/40 hover:bg-[#F4F6F3] text-[#11221E]'
+                        ? 'bg-[#FFF1F2] dark:bg-[#2A1619] border-[#E5484D] text-[#9F1239] dark:text-[#FDA4AF]'
+                        : 'bg-white dark:bg-[#202026] border-[#ECECF0] dark:border-[#2B2B33] hover:border-[#D4D4DC] hover:bg-[#FAFAFB] dark:hover:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5]'
                     }`}
                   >
-                    <span className="text-xl shrink-0 mt-0.5">{preset.emoji}</span>
+                    <span className="text-lg shrink-0 mt-0.5">{preset.emoji}</span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-1.5">
-                        <span className={`text-xs font-semibold leading-snug break-words ${isSelected ? 'text-[#9B1C22]' : 'text-[#11221E]'}`}>
-                          {preset.labelEs}
+                        <span className="text-xs font-semibold leading-snug break-words">
+                          {displayLabel}
                         </span>
                         {isSelected ? (
-                          <CheckCircle2 className="w-4 h-4 text-[#C2272D] shrink-0 mt-0.5" />
+                          <CheckCircle2 className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0 mt-0.5" />
                         ) : (
-                          <div className="w-4 h-4 rounded-full border border-[#D7DFDA] shrink-0 mt-0.5" />
+                          <div className="w-4 h-4 rounded-full border border-[#D4D4DC] dark:border-[#3A3A44] shrink-0 mt-0.5" />
                         )}
                       </div>
-                      <span className="text-[11px] text-[#4E635D] block leading-tight break-words mt-1 font-sans">
-                        {preset.labelVi}
-                      </span>
+                      {isVietnam && (
+                        <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] block leading-tight break-words mt-0.5">
+                          {preset.labelVi}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
               })}
+
+              {filteredPresets.length === 0 && (
+                <div className="col-span-full py-6 text-center text-xs text-[#63636B] dark:text-[#A1A1AA]">
+                  Sin coincidencias para «{presetSearch}». Puedes añadirlo justo abajo como ingrediente personalizado.
+                </div>
+              )}
             </div>
           </div>
 
           {/* Add Custom Ingredient Form */}
-          <div className="pt-3 border-t border-[#E3E8E5] space-y-2">
-            <div className="flex items-center justify-between text-xs text-[#4E635D]">
-              <span className="font-semibold text-[#11221E]">¿No encuentras tu ingrediente? Escríbelo para añadirlo:</span>
-            </div>
+          <div className="pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] space-y-2">
+            <span className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] block">
+              ¿No está en la lista? Añade cualquier otro ingrediente:
+            </span>
             <form onSubmit={handleAddCustom} className="flex items-center gap-2">
               <input
                 type="text"
@@ -1783,19 +2401,21 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
                   setCustomInput(e.target.value);
                   if (customError) setCustomError(null);
                 }}
-                placeholder="Ingrediente (apio, anacardo, mostaza, kiwi...)"
-                className={`flex-1 text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border bg-[#F4F6F3] focus:bg-white text-[#11221E] focus:outline-none focus:ring-2 disabled:opacity-60 ${
-                  customError ? 'border-[#C2272D] focus:ring-[#C2272D]/20 bg-[#FDF2F2]/40' : 'border-[#D7DFDA] focus:border-[#0F6251] focus:ring-[#0F6251]/20'
+                placeholder="Ej. sulfitos, altramuz, moluscos, melocotón..."
+                className={`flex-1 min-h-[42px] text-xs sm:text-sm px-3.5 py-2 rounded-xl border bg-[#F5F5F7] dark:bg-[#232329] focus:bg-white dark:focus:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] focus:outline-none disabled:opacity-60 ${
+                  customError
+                    ? 'border-[#E5484D]'
+                    : 'border-[#E7E7EC] dark:border-[#2B2B33] focus:border-[#E5484D]'
                 }`}
               />
               <button
                 type="submit"
                 disabled={!customInput.trim() || isValidating}
-                className="px-4 py-2.5 rounded-xl bg-[#11221E] hover:bg-[#0F6251] active:scale-95 disabled:opacity-40 text-white font-semibold text-xs transition-colors cursor-pointer shrink-0 flex items-center gap-1.5"
+                className="min-h-[42px] px-4 py-2 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] hover:bg-[#E5484D] dark:hover:bg-[#E5484D] active:scale-95 disabled:opacity-40 text-white dark:text-[#111113] dark:hover:text-white font-semibold text-xs transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 whitespace-nowrap"
               >
                 {isValidating ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7BE3C0]" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span>Verificando...</span>
                   </>
                 ) : (
@@ -1805,7 +2425,7 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
             </form>
 
             {customError && (
-              <p className="text-xs text-[#C2272D] font-semibold flex items-center gap-1.5 animate-fade-in pl-1">
+              <p className="text-xs text-[#E5484D] dark:text-[#F06469] font-semibold flex items-center gap-1.5 pl-1">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>{customError}</span>
               </p>
@@ -1813,7 +2433,7 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
           </div>
 
           {/* Editor Action Buttons */}
-          <div className="pt-4 border-t border-[#E3E8E5] flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-[#F0F0F4] dark:border-[#25252C] flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={() => {
@@ -1827,7 +2447,7 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
                   }
                 }
               }}
-              className="px-4 py-2.5 rounded-xl bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] font-semibold text-xs transition-colors cursor-pointer"
+              className="min-h-[42px] px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] font-semibold text-xs transition-colors cursor-pointer"
             >
               Cancelar
             </button>
@@ -1835,79 +2455,157 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
             <button
               type="button"
               onClick={handleSaveCard}
-              disabled={selectedConditions.length === 0}
-              className="px-5 py-2.5 rounded-xl bg-[#C2272D] hover:bg-[#A61E24] disabled:opacity-40 text-white font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 active:scale-95"
+              disabled={selectedConditions.length === 0 || isGeneratingCard}
+              className="min-h-[42px] px-5 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] disabled:opacity-40 text-white font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 active:scale-95 whitespace-nowrap"
             >
-              <Check className="w-4 h-4" />
-              <span>Guardar y mostrar tarjeta</span>
+              {isGeneratingCard ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{generatingLabel || `Generando en ${country.language.nameEs}...`}</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>Guardar ficha en {country.language.nameEs}</span>
+                </>
+              )}
             </button>
           </div>
         </div>
       )}
 
-      {/* 5. FULLSCREEN HIGH-CONTRAST WAITER MODE (100% VIETNAMESE FOR CHEF) */}
+      {/* 5. FULLSCREEN HIGH-CONTRAST INTERACTIVE WAITER MODE */}
       {isFullscreenMode &&
         currentCard &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[110] h-[100dvh] bg-[#0B1714]/95 backdrop-blur-md flex flex-col overflow-hidden animate-fade-in"
+            className="fixed inset-0 z-[110] h-[100dvh] bg-black/90 backdrop-blur-md flex flex-col overflow-hidden animate-fade-in"
             style={{
               paddingTop: 'env(safe-area-inset-top, 0px)',
               paddingBottom: 'env(safe-area-inset-bottom, 0px)',
             }}
           >
             {/* Fixed Top Toolbar */}
-            <div className="px-4 sm:px-8 py-4 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 max-w-3xl w-full mx-auto">
-              <div className="flex items-center gap-2 text-[#FCA5A5] font-semibold text-xs sm:text-sm uppercase tracking-wider">
-                <ShieldAlert className="w-5 h-5 text-[#C2272D]" />
-                <span>Tarjeta médica (Tiếng Việt)</span>
+            <div className="px-4 sm:px-8 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 max-w-3xl w-full mx-auto">
+              <div className="flex items-center gap-2 text-white font-semibold text-xs sm:text-sm min-w-0">
+                <ShieldAlert className="w-5 h-5 text-[#F06469] shrink-0" />
+                <span className="truncate">
+                  {country.flag} {currentCard.languageNameEs || country.language.nameEs}
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsFullscreenMode(false)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/12 hover:bg-white/22 text-white font-semibold text-xs transition-colors cursor-pointer border border-white/15 active:scale-95"
-              >
-                <Minimize2 className="w-4 h-4 text-white" />
-                <span>Cerrar</span>
-              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFullscreenZoom((z) => (z > 0 ? ((z - 1) as 0 | 1 | 2) : 0))}
+                  disabled={fullscreenZoom === 0}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 text-white text-xs font-bold cursor-pointer"
+                  aria-label="Reducir tamaño de letra"
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFullscreenZoom((z) => (z < 2 ? ((z + 1) as 0 | 1 | 2) : 2))}
+                  disabled={fullscreenZoom === 2}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 text-white text-xs font-bold cursor-pointer"
+                  aria-label="Aumentar tamaño de letra"
+                >
+                  A+
+                </button>
+
+                {country.language.code !== 'en' && (
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenShowEnglish((v) => !v)}
+                    className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      fullscreenShowEnglish
+                        ? 'bg-white text-[#18181B]'
+                        : 'bg-white/10 hover:bg-white/20 text-white'
+                    }`}
+                  >
+                    EN
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreenMode(false)}
+                  className="min-h-[38px] flex items-center gap-1.5 px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Minimize2 className="w-4 h-4" />
+                  <span>Cerrar</span>
+                </button>
+              </div>
             </div>
 
-            {/* Scrollable Body */}
+            {/* Scrollable High-Contrast Sheet */}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-8 py-5">
-              <div className="max-w-3xl w-full mx-auto">
-                <div className="bg-white rounded-[22px] p-5 sm:p-8 border-4 border-[#C2272D] shadow-2xl text-[#11221E] space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#E3E8E5] pb-4">
-                    <div className="flex items-center gap-2 text-[#C2272D] font-bold text-xs sm:text-sm uppercase tracking-wider">
-                      <AlertTriangle className="w-5 h-5 text-[#C2272D] shrink-0" />
-                      <span>XIN ĐỌC KỸ TRƯỚC KHI NẤU (VUI LÒNG GIÚP ĐỠ)</span>
+              <div className="max-w-3xl w-full mx-auto space-y-4">
+                <div
+                  className={`bg-white rounded-3xl p-5 sm:p-8 border-4 ${activeSeverityMeta.borderAccent} shadow-2xl text-[#18181B] space-y-5`}
+                >
+                  {/* Sheet Top Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#ECECF0] pb-4">
+                    <div className="flex items-center gap-2 text-[#E5484D] font-bold text-xs sm:text-sm">
+                      <AlertTriangle className="w-5 h-5 shrink-0" />
+                      <span>
+                        {currentCard.severity === 'diet'
+                          ? 'PREFERENCIA DIETÉTICA · DIETARY REQUEST'
+                          : 'AVISO MÉDICO · PLEASE READ BEFORE COOKING'}
+                      </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleToggleAudio(currentCard.vietnameseLarge)}
-                      className="px-4 py-2 rounded-full bg-[#C2272D] hover:bg-[#A61E24] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95"
+                      className="min-h-[42px] px-4 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
                     >
                       <Volume2 className="w-4 h-4" />
-                      <span>Đọc To (Phát Âm)</span>
+                      <span>Escuchar ({currentCard.languageNameEs || country.language.nameEs})</span>
                     </button>
                   </div>
 
-                  {/* Massive Vietnamese Warning */}
-                  <div className="text-xl sm:text-3xl font-bold text-[#11221E] leading-snug font-sans whitespace-pre-line tracking-tight">
+                  {/* Visual Pictogram Strip */}
+                  <div className="flex items-center flex-wrap gap-2">
+                    {(currentCard.conditions || []).map((cond) => (
+                      <span
+                        key={cond}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFF1F2] border border-[#FECDD3] text-[#9F1239] font-bold text-xs sm:text-sm"
+                      >
+                        <span className="text-base">{getAllergenEmoji(cond)}</span>
+                        <span>{cond}</span>
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Large Local Warning Text */}
+                  <div
+                    className={`${fullscreenFontClass} font-bold text-[#18181B] font-sans whitespace-pre-line tracking-tight`}
+                  >
                     {currentCard.vietnameseLarge}
                   </div>
 
-                  {/* Forbidden Items Badges (100% Pure Vietnamese) */}
+                  {fullscreenShowEnglish && country.language.code !== 'en' && (
+                    <div className="p-4 rounded-2xl bg-[#F5F5F7] border border-[#ECECF0] space-y-1.5">
+                      <div className="text-xs font-bold text-[#63636B]">ENGLISH BACKUP</div>
+                      <div className="text-sm sm:text-base font-semibold text-[#18181B] whitespace-pre-line leading-relaxed">
+                        {englishBackupText}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Forbidden Items Box */}
                   {(currentCard.forbiddenIngredients || []).length > 0 && (
-                    <div className="p-4 sm:p-5 rounded-2xl bg-[#FDF2F2] border-2 border-[#F5C6C8] space-y-2.5">
-                      <span className="text-xs sm:text-sm font-bold text-[#9B1C22] uppercase tracking-wide block">
-                        NGUYÊN LIỆU TUYỆT ĐỐI CẤM (VUI LÒNG KHÔNG CHO):
+                    <div className="p-4 sm:p-5 rounded-2xl bg-[#FFF1F2] border-2 border-[#FECDD3] space-y-2.5">
+                      <span className="text-xs sm:text-sm font-bold text-[#9F1239] block">
+                        ⛔ INGREDIENTES PROHIBIDOS / STRICTLY FORBIDDEN:
                       </span>
                       <div className="flex flex-wrap gap-2">
                         {(currentCard.forbiddenIngredients || []).map((item) => (
                           <span
                             key={item}
-                            className="bg-[#C2272D] text-white font-bold text-sm sm:text-base px-4 py-2 rounded-xl"
+                            className="bg-[#E5484D] text-white font-bold text-sm sm:text-base px-3.5 py-2 rounded-xl"
                           >
                             {item}
                           </span>
@@ -1916,10 +2614,77 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
                     </div>
                   )}
 
-                  {/* Emergency Call Hotline */}
-                  <div className="text-xs sm:text-sm font-semibold text-[#9B1C22] bg-[#F4F6F3] p-4 rounded-2xl border border-[#D7DFDA] flex items-center justify-between gap-2">
-                    <span>Cấp cứu y tế: Gọi <strong className="text-[#C2272D]">115</strong></span>
-                    <span className="text-[#4E635D] font-normal text-xs">{currentCard.personName}</span>
+                  {/* Interactive Waiter Yes/No Confirmation Pad */}
+                  <div className="p-4 sm:p-5 rounded-2xl bg-[#F5F5F7] border border-[#ECECF0] space-y-3">
+                    <div className="space-y-0.5">
+                      <div className="text-base sm:text-lg font-bold text-[#18181B]">
+                        {waiterPhrases.questionLocal}
+                      </div>
+                      <div className="text-xs text-[#63636B]">
+                        {waiterPhrases.questionEs} — Pide al camarero que toque una opción:
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setWaiterConfirmation('yes')}
+                        className={`min-h-[58px] px-4 py-3 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer border-2 ${
+                          waiterConfirmation === 'yes'
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg'
+                            : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'
+                        }`}
+                      >
+                        <ThumbsUp className="w-5 h-5 shrink-0" />
+                        <span className="text-center leading-tight">{waiterPhrases.yesLocal}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setWaiterConfirmation('no')}
+                        className={`min-h-[58px] px-4 py-3 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer border-2 ${
+                          waiterConfirmation === 'no'
+                            ? 'bg-[#E5484D] text-white border-[#E5484D] shadow-lg'
+                            : 'bg-white text-[#E5484D] border-[#FECDD3] hover:bg-[#FFF1F2]'
+                        }`}
+                      >
+                        <ThumbsDown className="w-5 h-5 shrink-0" />
+                        <span className="text-center leading-tight">{waiterPhrases.noLocal}</span>
+                      </button>
+                    </div>
+
+                    {waiterConfirmation && (
+                      <div
+                        className={`p-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-between gap-2 ${
+                          waiterConfirmation === 'yes'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-[#FFF1F2] text-[#E5484D] border border-[#FECDD3]'
+                        }`}
+                      >
+                        <span>
+                          {waiterConfirmation === 'yes'
+                            ? '✓ El personal confirma que este plato es seguro.'
+                            : '✕ El personal indica que este plato NO es seguro. Elige otra opción.'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setWaiterConfirmation(null)}
+                          className="underline text-xs font-semibold cursor-pointer shrink-0"
+                        >
+                          Reiniciar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Emergency Footer */}
+                  <div className="text-xs sm:text-sm font-semibold text-[#9F1239] bg-[#FFF1F2] p-4 rounded-2xl border border-[#FECDD3] flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Emergencias médicas ({country.nameEs}):{' '}
+                      <strong className="text-[#E5484D]">{country.emergency.ambulance}</strong>
+                      {currentCard.carriesEpiPen ? ' · Llevo EpiPen' : ''}
+                    </span>
+                    <span className="text-[#63636B] font-medium text-xs">{currentCard.personName}</span>
                   </div>
                 </div>
               </div>
@@ -1933,36 +2698,36 @@ export const AllergyCardsSection: React.FC<AllergyCardsSectionProps> = ({ isOnli
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[110] bg-[#11221E]/65 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-overlay"
+            className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-overlay"
             onClick={() => setDeleteConfirmCardId(null)}
           >
             <div
-              className="bg-white rounded-[22px] max-w-sm w-full max-h-[88dvh] flex flex-col border border-[#D7DFDA] shadow-2xl overflow-hidden animate-fade-in"
+              className="bg-white dark:bg-[#1A1A1E] rounded-2xl max-w-sm w-full max-h-[88dvh] flex flex-col border border-[#ECECF0] dark:border-[#2B2B33] shadow-2xl overflow-hidden animate-fade-in"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="p-5 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3">
-                <div className="flex items-center gap-3 text-[#C2272D] font-bold text-base">
-                  <div className="w-10 h-10 rounded-full bg-[#FDF2F2] border border-[#F5C6C8] flex items-center justify-center shrink-0">
+                <div className="flex items-center gap-3 text-[#E5484D] font-bold text-base">
+                  <div className="w-10 h-10 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] border border-[#FECDD3] dark:border-[#542228] flex items-center justify-center shrink-0">
                     <Trash2 className="w-5 h-5" />
                   </div>
-                  <span className="font-serif text-[#11221E]">¿Eliminar tarjeta?</span>
+                  <span className="font-display text-[#18181B] dark:text-[#F4F4F5]">¿Eliminar ficha?</span>
                 </div>
-                <p className="text-xs text-[#4E635D] leading-relaxed">
-                  Esta acción eliminará la tarjeta seleccionada de tus perfiles guardados.
+                <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
+                  Esta acción eliminará la ficha seleccionada de tus perfiles guardados.
                 </p>
               </div>
-              <div className="px-5 py-3.5 bg-[#F4F6F3] border-t border-[#E3E8E5] flex items-center justify-end gap-2 shrink-0">
+              <div className="px-5 py-3.5 bg-[#FAFAFB] dark:bg-[#151519] border-t border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setDeleteConfirmCardId(null)}
-                  className="px-4 py-2 rounded-xl bg-white hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] font-semibold text-xs transition-colors cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
                   onClick={() => handleConfirmDelete(deleteConfirmCardId)}
-                  className="px-4 py-2 rounded-xl bg-[#C2272D] hover:bg-[#A61E24] text-white font-semibold text-xs transition-colors cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Sí, eliminar
                 </button>

@@ -47,37 +47,37 @@ export interface RestaurantTheme {
 export function getRestaurantTheme(index: number, priceTier: number): RestaurantTheme {
   if (index === 0) {
     return {
-      bg: 'bg-[#11221E]',
-      text: 'text-[#7BE3C0]',
-      border: 'border-[#5EEAD4]',
-      hex: '#11221E',
-      borderHex: '#5EEAD4',
+      bg: 'bg-[#E5484D]',
+      text: 'text-white',
+      border: 'border-white',
+      hex: '#E5484D',
+      borderHex: '#FFFFFF',
     };
   }
   if (priceTier === 1) {
     return {
-      bg: 'bg-[#0F6251]',
+      bg: 'bg-[#18181B]',
       text: 'text-white',
-      border: 'border-[#CBE4DB]',
-      hex: '#0F6251',
-      borderHex: '#0B4D3F',
+      border: 'border-white',
+      hex: '#18181B',
+      borderHex: '#FFFFFF',
     };
   }
   if (priceTier === 2) {
     return {
-      bg: 'bg-[#1E5B70]',
+      bg: 'bg-[#3F3F46]',
       text: 'text-white',
-      border: 'border-[#BAE6FD]',
-      hex: '#1E5B70',
-      borderHex: '#154454',
+      border: 'border-white',
+      hex: '#3F3F46',
+      borderHex: '#FFFFFF',
     };
   }
   return {
-    bg: 'bg-[#364958]',
+    bg: 'bg-[#52525B]',
     text: 'text-white',
-    border: 'border-[#CBD5E1]',
-    hex: '#364958',
-    borderHex: '#25333E',
+    border: 'border-white',
+    hex: '#52525B',
+    borderHex: '#FFFFFF',
   };
 }
 
@@ -264,14 +264,14 @@ const GoogleMapCustomControls: React.FC<{
     <>
       {/* Sleek, Micro Map/Satellite Toggle (Top-Left) */}
       <div className="absolute top-2.5 left-2.5 z-10 select-none">
-        <div className="bg-white/95 backdrop-blur-md rounded-lg p-0.5 border border-[#D7DFDA] shadow-xs flex items-center gap-0.5">
+        <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md rounded-xl p-0.5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex items-center gap-0.5">
           <button
             type="button"
             onClick={() => handleSetMapType('roadmap')}
-            className={`px-2 py-1 rounded text-[11px] font-semibold leading-tight transition-colors cursor-pointer ${
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold leading-tight transition-colors cursor-pointer ${
               mapType === 'roadmap'
-                ? 'bg-[#11221E] text-white'
-                : 'text-[#4E635D] hover:text-[#11221E] hover:bg-[#F4F6F3]'
+                ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#F3F3F5] dark:hover:bg-[#232329]'
             }`}
             title="Mapa callejero estándar"
           >
@@ -280,10 +280,10 @@ const GoogleMapCustomControls: React.FC<{
           <button
             type="button"
             onClick={() => handleSetMapType('hybrid')}
-            className={`px-2 py-1 rounded text-[11px] font-semibold leading-tight transition-colors cursor-pointer ${
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold leading-tight transition-colors cursor-pointer ${
               mapType === 'hybrid'
-                ? 'bg-[#11221E] text-white'
-                : 'text-[#4E635D] hover:text-[#11221E] hover:bg-[#F4F6F3]'
+                ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#F3F3F5] dark:hover:bg-[#232329]'
             }`}
             title="Vista satélite con nombres de calles"
           >
@@ -301,12 +301,12 @@ const GoogleMapCustomControls: React.FC<{
               e.stopPropagation();
               onToggleLiveTracking();
             }}
-            className={`w-8 h-8 rounded-lg border shadow-xs flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+            className={`w-8 h-8 rounded-lg border shadow-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
               isLiveTracking
-                ? 'bg-[#0F6251] text-white border-[#0F6251] ring-2 ring-[#5EEAD4]/50'
+                ? 'bg-[#E5484D] text-white border-[#E5484D] ring-2 ring-[#E5484D]/35'
                 : userLocation
-                ? 'bg-white/95 hover:bg-white text-[#0F6251] border-[#D7DFDA]'
-                : 'bg-white/95 hover:bg-white text-[#4E635D] border-[#D7DFDA]'
+                ? 'bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] text-[#E5484D] dark:text-[#F06469] border-[#ECECF0] dark:border-[#2B2B33]'
+                : 'bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] border-[#ECECF0] dark:border-[#2B2B33]'
             }`}
             title={isLiveTracking ? 'Rastreo GPS en tiempo real activo (Haz clic para pausar)' : 'Activar GPS en tiempo real'}
           >
@@ -316,7 +316,7 @@ const GoogleMapCustomControls: React.FC<{
           <button
             type="button"
             onClick={handleRecenterUser}
-            className="w-8 h-8 rounded-lg bg-white/95 hover:bg-white text-[#0F6251] border border-[#D7DFDA] shadow-xs flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+            className="w-8 h-8 rounded-lg bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] text-[#E5484D] dark:text-[#F06469] border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95"
             title="Centrar en mi ubicación"
           >
             <Crosshair className="w-3.5 h-3.5" />
@@ -327,10 +327,10 @@ const GoogleMapCustomControls: React.FC<{
         <button
           type="button"
           onClick={handleToggleStreetView}
-          className={`w-8 h-8 rounded-lg bg-white/95 hover:bg-white border shadow-xs flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+          className={`w-8 h-8 rounded-lg border shadow-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
             isStreetViewActive
-              ? 'bg-[#EAF5F1] border-[#0F6251] text-[#0F6251] ring-2 ring-[#5EEAD4]/50'
-              : 'border-[#D7DFDA] text-[#0F6251] hover:text-[#11221E]'
+              ? 'bg-[#FFF1F2] dark:bg-[#2A1619] border-[#E5484D] text-[#E5484D] ring-2 ring-[#E5484D]/30'
+              : 'bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] border-[#ECECF0] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5]'
           }`}
           title={isStreetViewActive ? 'Salir de Street View' : 'Ver Street View a pie de calle'}
         >
@@ -338,11 +338,11 @@ const GoogleMapCustomControls: React.FC<{
         </button>
 
         {/* Controles de Zoom (+ / -) */}
-        <div className="bg-white/95 backdrop-blur-md rounded-lg border border-[#D7DFDA] shadow-xs flex flex-col overflow-hidden">
+        <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md rounded-lg border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex flex-col overflow-hidden">
           <button
             type="button"
             onClick={handleZoomIn}
-            className="w-8 h-8 hover:bg-[#F4F6F3] text-[#11221E] flex items-center justify-center transition-colors cursor-pointer active:scale-95 border-b border-[#E3E8E5]"
+            className="w-8 h-8 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center transition-colors cursor-pointer active:scale-95 border-b border-[#ECECF0] dark:border-[#2B2B33]"
             title="Acercar mapa"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -350,7 +350,7 @@ const GoogleMapCustomControls: React.FC<{
           <button
             type="button"
             onClick={handleZoomOut}
-            className="w-8 h-8 hover:bg-[#F4F6F3] text-[#11221E] flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+            className="w-8 h-8 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center transition-colors cursor-pointer active:scale-95"
             title="Alejar mapa"
           >
             <Minus className="w-3.5 h-3.5" />
@@ -486,13 +486,13 @@ const MapLibreRestaurantMap: React.FC<RestaurantMapProps> = ({
         <div class="relative flex flex-col items-center">
           <div class="w-8 h-8 rounded-full border-2 flex items-center justify-center font-bold text-xs shadow-md transition-all relative z-10 ${
             isSelected
-              ? 'bg-[#0F6251] border-white text-white ring-2 ring-[#5EEAD4] font-bold shadow-lg scale-110'
+              ? 'bg-[#E5484D] border-white text-white ring-2 ring-[#E5484D]/45 font-bold shadow-lg scale-110'
               : `${theme.bg} ${theme.border} ${theme.text}`
           }">
             <span>${isTop1 ? '★1' : number}</span>
           </div>
           <div class="w-2 h-2 rotate-45 -mt-1 shadow-xs relative z-10 ${
-            isSelected ? 'bg-[#0F6251]' : theme.bg
+            isSelected ? 'bg-[#E5484D]' : theme.bg
           }"></div>
         </div>
       `;
@@ -527,8 +527,8 @@ const MapLibreRestaurantMap: React.FC<RestaurantMapProps> = ({
       const userEl = document.createElement('div');
       userEl.className = 'relative flex items-center justify-center pointer-events-none';
       userEl.innerHTML = `
-        <div class="absolute -inset-2 bg-[#5EEAD4]/35 rounded-full border border-[#5EEAD4]/60"></div>
-        <div class="w-4 h-4 bg-[#0F6251] rounded-full border-2 border-white shadow-lg relative z-10 flex items-center justify-center">
+        <div class="absolute -inset-2 bg-[#E5484D]/25 rounded-full border border-[#E5484D]/50"></div>
+        <div class="w-4 h-4 bg-[#E5484D] rounded-full border-2 border-white shadow-lg relative z-10 flex items-center justify-center">
           <div class="w-1.5 h-1.5 bg-white rounded-full"></div>
         </div>
       `;
@@ -544,21 +544,21 @@ const MapLibreRestaurantMap: React.FC<RestaurantMapProps> = ({
   }, [userLocation]);
 
   return (
-    <div className={`relative w-full rounded-2xl overflow-hidden border border-[#D7DFDA] bg-[#11221E] ${className}`}>
+    <div className={`relative w-full rounded-2xl overflow-hidden border border-[#ECECF0] dark:border-[#2B2B33] bg-[#F3F3F5] dark:bg-[#1A1A1E] ${className}`}>
       <div ref={containerRef} className="w-full h-full z-0" />
 
       {/* Subtle Vector Style Selector */}
       <div className="absolute top-2.5 left-2.5 z-10 select-none">
-        <div className="bg-white/95 backdrop-blur-md rounded-lg p-0.5 border border-[#D7DFDA] shadow-xs flex items-center gap-0.5 text-[11px]">
+        <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md rounded-xl p-0.5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex items-center gap-0.5 text-[11px]">
           {(['liberty', 'positron', 'bright'] as VectorTileStyle[]).map((style) => (
             <button
               key={style}
               type="button"
               onClick={() => setVectorStyle(style)}
-              className={`px-2 py-1 rounded text-[11px] font-semibold leading-tight transition-colors cursor-pointer capitalize ${
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold leading-tight transition-colors cursor-pointer capitalize ${
                 vectorStyle === style
-                  ? 'bg-[#11221E] text-white'
-                  : 'text-[#4E635D] hover:text-[#11221E] hover:bg-[#F4F6F3]'
+                  ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                  : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#F3F3F5] dark:hover:bg-[#232329]'
               }`}
             >
               {OPENFREEMAP_STYLES[style].name}
@@ -573,12 +573,12 @@ const MapLibreRestaurantMap: React.FC<RestaurantMapProps> = ({
           <button
             type="button"
             onClick={onToggleLiveTracking}
-            className={`w-8 h-8 rounded-lg border shadow-xs flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+            className={`w-8 h-8 rounded-lg border shadow-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
               isLiveTracking
-                ? 'bg-[#0F6251] text-white border-[#0F6251] ring-2 ring-[#5EEAD4]/50'
+                ? 'bg-[#E5484D] text-white border-[#E5484D] ring-2 ring-[#E5484D]/35'
                 : userLocation
-                ? 'bg-white/95 hover:bg-white text-[#0F6251] border-[#D7DFDA]'
-                : 'bg-white/95 hover:bg-white text-[#4E635D] border-[#D7DFDA]'
+                ? 'bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] text-[#E5484D] dark:text-[#F06469] border-[#ECECF0] dark:border-[#2B2B33]'
+                : 'bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] border-[#ECECF0] dark:border-[#2B2B33]'
             }`}
             title={isLiveTracking ? 'Rastreo GPS en tiempo real activo (Haz clic para pausar)' : 'Activar GPS en tiempo real'}
           >
@@ -593,7 +593,7 @@ const MapLibreRestaurantMap: React.FC<RestaurantMapProps> = ({
                 zoom: 16,
               });
             }}
-            className="w-8 h-8 rounded-lg bg-white/95 hover:bg-white text-[#0F6251] border border-[#D7DFDA] shadow-xs flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+            className="w-8 h-8 rounded-lg bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] text-[#E5484D] dark:text-[#F06469] border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95"
             title="Centrar en mi ubicación"
           >
             <Crosshair className="w-3.5 h-3.5" />
@@ -612,17 +612,17 @@ const MapLibreRestaurantMap: React.FC<RestaurantMapProps> = ({
           })()}
           target="_blank"
           rel="noopener noreferrer"
-          className="w-8 h-8 rounded-lg bg-white/95 hover:bg-white text-[#0F6251] hover:text-[#11221E] border border-[#D7DFDA] shadow-xs flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+          className="w-8 h-8 rounded-lg bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-white dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95"
           title="Ver Street View a pie de calle"
         >
           <PegmanIcon className="w-4 h-4" />
         </a>
 
-        <div className="bg-white/95 backdrop-blur-md rounded-lg border border-[#D7DFDA] shadow-xs flex flex-col overflow-hidden">
+        <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md rounded-lg border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex flex-col overflow-hidden">
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn()}
-            className="w-8 h-8 hover:bg-[#F4F6F3] text-[#11221E] flex items-center justify-center transition-colors cursor-pointer active:scale-95 border-b border-[#E3E8E5]"
+            className="w-8 h-8 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center transition-colors cursor-pointer active:scale-95 border-b border-[#ECECF0] dark:border-[#2B2B33]"
             title="Acercar mapa"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -630,7 +630,7 @@ const MapLibreRestaurantMap: React.FC<RestaurantMapProps> = ({
           <button
             type="button"
             onClick={() => mapRef.current?.zoomOut()}
-            className="w-8 h-8 hover:bg-[#F4F6F3] text-[#11221E] flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+            className="w-8 h-8 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center transition-colors cursor-pointer active:scale-95"
             title="Alejar mapa"
           >
             <Minus className="w-3.5 h-3.5" />
@@ -699,13 +699,13 @@ export const RestaurantMap: React.FC<RestaurantMapProps> = (props) => {
   }
 
   return (
-    <div className={`relative w-full rounded-2xl overflow-hidden border border-[#D7DFDA] bg-[#F4F6F3] ${className}`}>
+    <div className={`relative w-full rounded-2xl overflow-hidden border border-[#ECECF0] dark:border-[#2B2B33] bg-[#F3F3F5] dark:bg-[#1A1A1E] ${className}`}>
       {/* Loading Overlay while Google Maps tiles and markers initialize */}
       {!isMapReady && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#F4F6F3]/90 backdrop-blur-xs transition-opacity duration-300">
-          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white shadow-sm border border-[#D7DFDA]">
-            <RefreshCw className="w-4 h-4 animate-spin text-[#0F6251]" />
-            <span className="text-xs font-semibold text-[#11221E]">Cargando mapa interactivo...</span>
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#FAFAFA]/90 dark:bg-[#111113]/90 backdrop-blur-xs transition-opacity duration-300">
+          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white dark:bg-[#1A1A1E] shadow-sm border border-[#ECECF0] dark:border-[#2B2B33]">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#E5484D]" />
+            <span className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5]">Cargando mapa interactivo...</span>
           </div>
         </div>
       )}
@@ -766,7 +766,7 @@ export const RestaurantMap: React.FC<RestaurantMapProps> = (props) => {
                   <div
                     className={`w-8 h-8 rounded-full border-2 flex items-center justify-center font-bold text-xs shadow-md transition-all relative z-10 ${
                       isSelected
-                        ? 'bg-[#0F6251] border-white text-white ring-2 ring-[#5EEAD4] shadow-lg scale-110'
+                        ? 'bg-[#E5484D] border-white text-white ring-2 ring-[#E5484D]/45 shadow-lg scale-110'
                         : `${theme.bg} ${theme.border} ${theme.text}`
                     }`}
                   >
@@ -774,7 +774,7 @@ export const RestaurantMap: React.FC<RestaurantMapProps> = (props) => {
                   </div>
                   <div
                     className={`w-2 h-2 rotate-45 -mt-1 shadow-xs relative z-10 ${
-                      isSelected ? 'bg-[#0F6251]' : theme.bg
+                      isSelected ? 'bg-[#E5484D]' : theme.bg
                     }`}
                   />
                 </div>
@@ -786,10 +786,10 @@ export const RestaurantMap: React.FC<RestaurantMapProps> = (props) => {
           {userLocation && (
             <AdvancedMarker position={userLocation} title={userLocationLabel}>
               <div className="relative flex items-center justify-center">
-                <div className="w-4 h-4 bg-[#0F6251] rounded-full border-2 border-white shadow-xl z-10 flex items-center justify-center">
+                <div className="w-4 h-4 bg-[#E5484D] rounded-full border-2 border-white shadow-xl z-10 flex items-center justify-center">
                   <div className="w-1.5 h-1.5 bg-white rounded-full"></div>
                 </div>
-                <div className="absolute -inset-2 bg-[#5EEAD4]/35 rounded-full border border-[#5EEAD4]/60 pointer-events-none" />
+                <div className="absolute -inset-2 bg-[#E5484D]/25 rounded-full border border-[#E5484D]/50 pointer-events-none" />
               </div>
             </AdvancedMarker>
           )}

@@ -89,7 +89,7 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
   const textLength = payload.primaryText.length;
   const primarySizeClass =
     payload.kind === 'price'
-      ? 'text-[clamp(2.6rem,12vw,5.75rem)] font-mono tabular-nums tracking-[-0.03em]'
+      ? 'text-[clamp(2.6rem,12vw,5.75rem)] tabular-nums tracking-[-0.035em]'
       : textLength <= 22
       ? 'text-[clamp(2.3rem,10vw,4.5rem)] tracking-[-0.025em]'
       : textLength <= 48
@@ -101,8 +101,8 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
       data-force-light={!highContrastDark ? 'true' : undefined}
       className={`fixed inset-0 z-[140] flex flex-col justify-between transition-colors duration-200 animate-fade-overlay ${
         highContrastDark
-          ? 'bg-[#07110E] text-white'
-          : 'bg-white text-[#0B1714]'
+          ? 'bg-[#111113] text-[#F4F4F5]'
+          : 'bg-white text-[#18181B]'
       }`}
       style={{
         paddingTop: 'calc(0.75rem + env(safe-area-inset-top, 0px))',
@@ -120,10 +120,10 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
             onClick={() => setIsFlipped((prev) => !prev)}
             className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
               isFlipped
-                ? 'bg-[#0E5E4D] text-white border-[#0E5E4D]'
+                ? 'bg-[#E5484D] text-white border-[#E5484D]'
                 : highContrastDark
-                ? 'bg-white/10 text-white border-white/15 hover:bg-white/15'
-                : 'bg-[#F4F6F3] text-[#10231F] border-[#DFE5E1] hover:bg-[#E9ECE8]'
+                ? 'bg-[#1A1A1E] text-[#F4F4F5] border-[#2B2B33] hover:bg-[#232329]'
+                : 'bg-[#F3F3F5] text-[#18181B] border-[#ECECF0] hover:bg-[#E7E7EC]'
             }`}
             title="Girar el texto 180° para mostrarlo frente a ti"
           >
@@ -136,13 +136,13 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
             onClick={() => setHighContrastDark((prev) => !prev)}
             className={`min-h-[44px] min-w-[44px] px-3 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
               highContrastDark
-                ? 'bg-white/10 text-[#E9C985] border-white/15 hover:bg-white/15'
-                : 'bg-[#F4F6F3] text-[#10231F] border-[#DFE5E1] hover:bg-[#E9ECE8]'
+                ? 'bg-[#1A1A1E] text-[#F4F4F5] border-[#2B2B33] hover:bg-[#232329]'
+                : 'bg-[#F3F3F5] text-[#18181B] border-[#ECECF0] hover:bg-[#E7E7EC]'
             }`}
             title={highContrastDark ? 'Cambiar a fondo blanco de día' : 'Cambiar a fondo oscuro de noche'}
             aria-label="Cambiar contraste día o noche"
           >
-            {highContrastDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {highContrastDark ? <Sun className="w-4 h-4 text-[#F06469]" /> : <Moon className="w-4 h-4" />}
             <span className="hidden sm:inline">{highContrastDark ? 'Modo día' : 'Modo noche'}</span>
           </button>
         </div>
@@ -152,8 +152,8 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
           onClick={handleClose}
           className={`min-h-[44px] min-w-[44px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
             highContrastDark
-              ? 'bg-white/12 text-white border-white/15 hover:bg-white/20'
-              : 'bg-[#10231F] text-white border-[#10231F] hover:bg-[#0E5E4D]'
+              ? 'bg-[#F4F4F5] text-[#111113] border-[#F4F4F5] hover:bg-white'
+              : 'bg-[#18181B] text-white border-[#18181B] hover:bg-[#27272A]'
           }`}
           aria-label="Cerrar pantalla grande"
         >
@@ -172,7 +172,7 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
           {payload.kicker && (
             <p
               className={`text-sm sm:text-base font-semibold ${
-                highContrastDark ? 'text-[#E9C985]' : 'text-[#0E5E4D]'
+                highContrastDark ? 'text-[#F06469]' : 'text-[#E5484D]'
               }`}
             >
               {payload.kicker}
@@ -180,14 +180,14 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
           )}
 
           <div
-            className={`font-serif font-extrabold leading-[1.12] break-words ${primarySizeClass} ${
+            className={`font-display font-extrabold leading-[1.12] break-words ${primarySizeClass} ${
               highContrastDark
                 ? payload.kind === 'price'
-                  ? 'text-[#E9C985]'
-                  : 'text-white'
+                  ? 'text-[#F06469]'
+                  : 'text-[#F4F4F5]'
                 : payload.kind === 'price'
-                ? 'text-[#0E5E4D]'
-                : 'text-[#0B1714]'
+                ? 'text-[#E5484D]'
+                : 'text-[#18181B]'
             }`}
           >
             {payload.primaryText}
@@ -196,7 +196,7 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
           {payload.secondaryText && (
             <p
               className={`text-xl sm:text-2xl font-semibold leading-snug break-words ${
-                highContrastDark ? 'text-[#B4C8C2]' : 'text-[#3C524B]'
+                highContrastDark ? 'text-[#A1A1AA]' : 'text-[#52525B]'
               }`}
             >
               {payload.secondaryText}
@@ -205,10 +205,10 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
 
           {payload.phonetic && (
             <div
-              className={`inline-block px-4 py-2 rounded-xl font-mono text-sm sm:text-base font-semibold ${
+              className={`inline-block px-4 py-2 rounded-2xl text-sm sm:text-base font-semibold ${
                 highContrastDark
-                  ? 'bg-white/10 text-[#5CE1B8]'
-                  : 'bg-[#E9F3EF] text-[#0E5E4D]'
+                  ? 'bg-[#2A1619] text-[#F06469] border border-[#542228]'
+                  : 'bg-[#FFF1F2] text-[#E5484D] border border-[#FECDD3]'
               }`}
             >
               {payload.phonetic}
@@ -218,7 +218,7 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
           {payload.note && (
             <p
               className={`text-sm sm:text-base max-w-xl mx-auto leading-relaxed ${
-                highContrastDark ? 'text-white/75' : 'text-[#4C615B]'
+                highContrastDark ? 'text-[#A1A1AA]' : 'text-[#63636B]'
               }`}
             >
               {payload.note}
@@ -235,12 +235,12 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
             onClick={handleSpeak}
             className={`min-h-[52px] px-7 py-3 rounded-full text-sm sm:text-base font-bold inline-flex items-center gap-2.5 shadow-md transition-transform active:scale-95 cursor-pointer ${
               isSpeaking
-                ? 'bg-[#C2272D] text-white'
-                : 'bg-[#0E5E4D] hover:bg-[#0B4D3F] text-white'
+                ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                : 'bg-[#E5484D] hover:bg-[#D1383D] text-white'
             }`}
           >
             {isSpeaking ? (
-              <AudioWaveIndicator isPlaying size="md" colorClass="text-white" />
+              <AudioWaveIndicator isPlaying size="md" colorClass="text-[#E5484D]" />
             ) : (
               <Volume2 className="w-5 h-5" />
             )}
@@ -253,7 +253,7 @@ export const BigScreenCardModal: React.FC<BigScreenCardModalProps> = ({
         ) : (
           <p
             className={`text-xs font-medium text-center ${
-              highContrastDark ? 'text-white/55' : 'text-[#5A6E67]'
+              highContrastDark ? 'text-[#A1A1AA]' : 'text-[#63636B]'
             }`}
           >
             Sube el brillo del móvil si estás al aire libre · Pulsa «Girar 180°» para enseñarlo de frente

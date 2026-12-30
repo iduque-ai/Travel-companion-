@@ -187,18 +187,18 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
       const inCurrentDay = selectedDayId && inclusion.occurrences.some((o) => o.dayId === selectedDayId);
 
       // Determine marker color and label
-      let bgColor = '#11221E'; // Lacquer ink default
+      let bgColor = '#18181B'; // Charcoal ink default
       let label = `${idx + 1}`;
       let ringClass = '';
 
       if (isSelected) {
-        bgColor = '#0F6251'; // Jade active
-        ringClass = 'ring-4 ring-[#5EEAD4]/80 shadow-xl scale-115';
+        bgColor = '#E5484D'; // Coral active
+        ringClass = 'ring-4 ring-[#E5484D]/35 shadow-xl scale-115';
       } else if (inCurrentDay) {
-        bgColor = '#0F6251'; // Jade in day
+        bgColor = '#E5484D'; // Coral in day
         label = '✓';
       } else if (inclusion.inPlan) {
-        bgColor = '#1E5B70'; // Slate-teal in plan
+        bgColor = '#3F3F46'; // Slate charcoal in plan
         label = `D${inclusion.occurrences[0]?.dayNumber || ''}`;
       }
 
@@ -209,7 +209,7 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
         <div style="background-color: ${bgColor}" class="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-xs shadow-md border-2 border-white ${ringClass}">
           ${label}
         </div>
-        <div class="w-2 h-2 bg-[#11221E] rotate-45 mx-auto -mt-1 shadow-xs border-r border-b border-white"></div>
+        <div style="background-color: ${bgColor}" class="w-2 h-2 rotate-45 mx-auto -mt-1 shadow-xs border-r border-b border-white"></div>
       `;
 
       el.addEventListener('click', () => {
@@ -223,10 +223,10 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
         closeButton: false,
         className: 'custom-maplibre-tooltip',
       }).setHTML(`
-        <div style="font-family: inherit; padding: 2px 4px; color: #11221E;">
+        <div style="font-family: inherit; padding: 2px 4px; color: #18181B;">
           <div style="font-weight: 700; font-size: 12px;">${poi.nameEs}</div>
-          <div style="font-size: 11px; color: #0F6251; font-weight: 600;">${poi.nameVi}</div>
-          <div style="font-size: 10px; color: #4E635D; margin-top: 2px;">${poi.ticketVnd > 0 ? (poi.ticketVnd / 1000).toLocaleString('es-ES') + 'k ₫' : 'Gratis'}</div>
+          <div style="font-size: 11px; color: #E5484D; font-weight: 600;">${poi.nameVi}</div>
+          <div style="font-size: 10px; color: #63636B; margin-top: 2px;">${poi.ticketVnd > 0 ? (poi.ticketVnd / 1000).toLocaleString('es-ES') + 'k ₫' : 'Gratis'}</div>
         </div>
       `);
 
@@ -256,8 +256,8 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
       const userEl = document.createElement('div');
       userEl.className = 'relative flex items-center justify-center pointer-events-none';
       userEl.innerHTML = `
-        <div class="absolute -inset-2 bg-[#5EEAD4]/35 rounded-full border border-[#5EEAD4]/60"></div>
-        <div class="w-4 h-4 bg-[#0F6251] rounded-full border-2 border-white shadow-lg relative z-10 flex items-center justify-center">
+        <div class="absolute -inset-2 bg-[#E5484D]/25 rounded-full border border-[#E5484D]/50"></div>
+        <div class="w-4 h-4 bg-[#E5484D] rounded-full border-2 border-white shadow-lg relative z-10 flex items-center justify-center">
           <div class="w-1.5 h-1.5 bg-white rounded-full"></div>
         </div>
       `;
@@ -312,9 +312,9 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
         'line-cap': 'round',
       },
       paint: {
-        'line-color': '#5EEAD4',
+        'line-color': '#FCA5A5',
         'line-width': 6,
-        'line-opacity': 0.45,
+        'line-opacity': 0.5,
       },
     });
 
@@ -328,7 +328,7 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
         'line-cap': 'round',
       },
       paint: {
-        'line-color': '#0F6251',
+        'line-color': '#E5484D',
         'line-width': 3.5,
         'line-dasharray': [2, 2],
       },
@@ -365,7 +365,7 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
   };
 
   return (
-    <div className={`relative w-full overflow-hidden bg-[#11221E] ${className}`}>
+    <div className={`relative w-full overflow-hidden bg-[#F3F3F5] dark:bg-[#1A1A1E] ${className}`}>
       {/* MapLibre WebGL DOM Container */}
       <div ref={containerRef} className="w-full h-full z-0" />
 
@@ -374,7 +374,7 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
         {userLocation && (
           <button
             onClick={handleCenterOnUser}
-            className="p-2.5 bg-[#0F6251] hover:bg-[#147964] rounded-full shadow-lg border border-[#5EEAD4]/60 text-white transition cursor-pointer flex items-center justify-center"
+            className="p-2.5 bg-[#E5484D] hover:bg-[#D1383D] rounded-full shadow-lg border border-white/80 text-white transition cursor-pointer flex items-center justify-center"
             title="Mi ubicación GPS"
           >
             <Crosshair className="w-4 h-4" />
@@ -384,17 +384,17 @@ export const InteractiveOpenStreetMap: React.FC<InteractiveOpenStreetMapProps> =
 
       {/* Subtle vector style toggle in corner */}
       <div className="absolute top-3 left-3 z-10">
-        <div className="bg-[#11221E]/90 backdrop-blur-md rounded-xl p-0.5 border border-white/15 shadow-md flex items-center gap-0.5 text-[10px]">
+        <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md rounded-xl p-0.5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex items-center gap-0.5 text-[10px]">
           {(['liberty', 'positron', 'bright'] as VectorMapStyle[]).map((styleKey) => {
             const isSelected = vectorStyle === styleKey;
             return (
               <button
                 key={styleKey}
                 onClick={() => setVectorStyle(styleKey)}
-                className={`px-2 py-0.5 rounded-lg font-medium transition cursor-pointer ${
+                className={`px-2 py-1 rounded-lg font-semibold transition cursor-pointer ${
                   isSelected
-                    ? 'bg-[#0F6251] text-white font-bold'
-                    : 'text-[#CBE4DB]/80 hover:text-white'
+                    ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                    : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
                 }`}
               >
                 {VECTOR_STYLES[styleKey].name}

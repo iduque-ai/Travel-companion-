@@ -5,9 +5,12 @@ import {
   buildDefaultItinerariesForCountry,
   calculateHomeToLocalRate,
   createCustomCountryProfile,
+  dedupeLandmarkNames,
   filterCountries,
+  findNearestCityInCountry,
   formatLocalCurrency,
   getCountryByCode,
+  haversineDistanceKm,
   isGoogleMapsAllowedForCountry,
   normalizeSearchText,
 } from './countryUtils';
@@ -98,5 +101,30 @@ describe('countryUtils multi-country logic', () => {
     assert.equal(plans.length, 1);
     assert.ok(plans[0].days.length >= 2);
     assert.ok(plans[0].days[0].stops.length >= 1);
+  });
+
+  it('deduplicates overlapping landmark names using normalized substring matching', () => {
+    const deduped = dedupeLandmarkNames(
+      ['Templo Sensō-ji (Asakusa)', 'Cruce de Shibuya y Hachikō'],
+      ['Templo Senso-ji', 'Cruce de Shibuya', 'Santuario Meiji']
+    );
+    assert.deepEqual(deduped, [
+      'Templo Sensō-ji (Asakusa)',
+      'Cruce de Shibuya y Hachikō',
+      'Santuario Meiji',
+    ]);
+  });
+
+  it('finds nearest city and detects inside vs outside country via haversine distance', () => {
+    const jp = getCountryByCode('JP');
+    assert.equal(haversineDistanceKm(35.6762, 139.6503, 35.6762, 139.6503), 0);
+
+    const nearKyoto = findNearestCityInCountry(jp, 35.01, 135.77);
+    assert.equal(nearKyoto.cityName, 'Kioto');
+    assert.equal(nearKyoto.isLikelyInsideCountry, true);
+
+    const fromMadrid = findNearestCityInCountry(jp, 40.4168, -3.7038);
+    assert.equal(fromMadrid.isLikelyInsideCountry, false);
+    assert.ok(fromMadrid.distanceKm > 9000);
   });
 });

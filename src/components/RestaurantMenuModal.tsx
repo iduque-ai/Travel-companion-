@@ -1,295 +1,360 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  RestaurantItem,
-  RestaurantMenuItem,
-  RestaurantReviewPhoto,
-  RestaurantMenuData,
-  CurrencyCode,
-  ExchangeRatesData,
-} from '../types';
-import { getCurrencyInfo, calculateForeignToVndRate } from '../utils/currencyUtils';
-import {
-  CURATED_RESTAURANT_MENUS,
-  findCuratedMenuForRestaurant,
-  generateSmartMenuForRestaurant,
-} from '../data/restaurantMenus';
-import { speakVietnameseNatural } from '../utils/speechSynthesis';
-import { useScrollLock } from '../hooks/useScrollLock';
-import {
   X,
-  UtensilsCrossed,
   Volume2,
-  Eye,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
-  Sparkles,
-  ShoppingBag,
+  MapPin,
+  ExternalLink,
   Plus,
   Minus,
+  Camera,
+  Sparkles,
+  Loader2,
   Check,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
+  UtensilsCrossed,
+  Image as ImageIcon,
   MessageSquare,
-  AlertCircle,
-  HelpCircle,
-  ShieldCheck,
-  Share2,
-  MapPin,
-  FileText,
+  Maximize2,
+  Globe,
+  RefreshCw,
+  Trash2,
 } from 'lucide-react';
+import {
+  RestaurantItem,
+  RestaurantMenuData,
+  RestaurantMenuItem,
+  RestaurantReviewPhoto,
+  ExchangeRatesData,
+  CurrencyCode,
+} from '../types';
+import { findCuratedMenuForRestaurant } from '../data/restaurantMenus';
+import { CountryProfile } from '../data/countries';
+import {
+  calculateHomeToLocalRate,
+  formatLocalCurrency,
+  getCountryByCode,
+} from '../utils/countryUtils';
+import { speakLocalLanguage } from '../utils/speechSynthesis';
+import { getCurrencyInfo } from '../utils/currencyUtils';
+import { useScrollLock } from '../hooks/useScrollLock';
+import {
+  buildWaiterOrderSummary,
+  mergeMenuItems,
+  normalizeExtractedMenuItems,
+} from '../utils/restaurantMenuUtils';
 
 interface RestaurantMenuModalProps {
-  restaurant: RestaurantItem | null;
+  restaurant: RestaurantItem;
   onClose: () => void;
-  eurRate?: number; // fallback: 1 EUR = X VND
-  ratesData?: ExchangeRatesData;
+  ratesData: ExchangeRatesData;
   selectedCurrency?: CurrencyCode;
+  selectedCountry?: CountryProfile;
   initialTab?: 'dishes' | 'photos' | 'reviews' | 'tips';
   initialPhotoCategory?: 'all' | 'menu_board' | 'bill' | 'dish' | 'atmosphere';
 }
 
-type MenuCategoryFilter = 'all' | 'Platos Principales' | 'Entrantes & Frituras' | 'Bebidas & Cafés' | 'Postres & Extras';
-type PhotoCategoryFilter = 'all' | 'menu_board' | 'bill' | 'dish' | 'atmosphere';
+type ModalTab = 'menu' | 'photos';
+
+/**
+ * Downscales an uploaded image file to max 1400px JPEG on the client so OCR uploads
+ * stay fast, crisp, and well under payload limits on mobile connections.
+ */
+async function compressImageFileToDataUrl(file: File, maxDim = 1400): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      const img = new Image();
+      img.onerror = () => resolve(dataUrl);
+      img.onload = () => {
+        let { width, height } = img;
+        if (width <= maxDim && height <= maxDim && file.size < 900_000) {
+          resolve(dataUrl);
+          return;
+        }
+        const scale = Math.min(maxDim / width, maxDim / height, 1);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export const RestaurantMenuModal: React.FC<RestaurantMenuModalProps> = ({
   restaurant,
   onClose,
-  eurRate,
   ratesData,
   selectedCurrency = 'EUR',
+  selectedCountry,
   initialTab = 'dishes',
-  initialPhotoCategory = 'all',
 }) => {
-  useScrollLock(Boolean(restaurant));
+  const country = selectedCountry || getCountryByCode('VN');
+  const homeCurrencyInfo = getCurrencyInfo(selectedCurrency);
+  const homeToLocalRate = calculateHomeToLocalRate(
+    ratesData.rates,
+    selectedCurrency,
+    country.currency.code,
+    country.currency.fallbackRatePerUsd
+  );
 
-  if (!restaurant) return null;
+  // Check if this specific restaurant exists in the curated Vietnam database
+  const curatedMenu = useMemo(() => {
+    if (!country.isVietnamLegacy) return null;
+    const match = findCuratedMenuForRestaurant(restaurant);
+    if (match && match.items.length > 0) {
+      return {
+        ...match,
+        menuStatus: 'curated' as const,
+      };
+    }
+    return null;
+  }, [country.isVietnamLegacy, restaurant]);
 
-  const currInfo = getCurrencyInfo(selectedCurrency);
-  const foreignToVndRate = ratesData
-    ? calculateForeignToVndRate(ratesData.rates, selectedCurrency)
-    : (eurRate || 27000);
-
-  // Active Main Tab
-  const [activeTab, setActiveTab] = useState<'dishes' | 'photos' | 'reviews' | 'tips'>(initialTab);
-
-  // Menu Category Filter
-  const [categoryFilter, setCategoryFilter] = useState<MenuCategoryFilter>('all');
-
-  // Photo Category Filter
-  const [photoCategory, setPhotoCategory] = useState<PhotoCategoryFilter>(initialPhotoCategory);
-
-  // Scanning & AI OCR state
-  const [isScanningPhotoId, setIsScanningPhotoId] = useState<string | null>(null);
-  const [isSearchingReviewPhotos, setIsSearchingReviewPhotos] = useState<boolean>(false);
-  const [highContrastMode, setHighContrastMode] = useState<boolean>(false);
-  const [showUploadModal, setShowUploadModal] = useState<boolean>(false);
-  const [customPhotoInput, setCustomPhotoInput] = useState<string>('');
-
-  // Order Cart state (dishId -> quantity)
-  const [orderQuantities, setOrderQuantities] = useState<Record<string, number>>({});
-
-  // Fullscreen Photo Lightbox State
-  const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
-  const [zoomLevel, setZoomLevel] = useState<number>(1);
-  const [panPosition, setPanPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState<boolean>(false);
-  const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-
-  // "Show to Waiter" Modal state for large text display
-  const [waiterDish, setWaiterDish] = useState<RestaurantMenuItem | null>(null);
-  const [copiedNotification, setCopiedNotification] = useState<string | null>(null);
-
-  // Live Menu Data & Loading state
   const [menuData, setMenuData] = useState<RestaurantMenuData>(() => {
-    return (
-      findCuratedMenuForRestaurant(restaurant) ||
-      CURATED_RESTAURANT_MENUS[restaurant.id] ||
-      generateSmartMenuForRestaurant(restaurant)
-    );
+    if (curatedMenu) return curatedMenu;
+    return {
+      restaurantId: restaurant.id,
+      restaurantName: restaurant.name,
+      restaurantNameVi: restaurant.nameVi,
+      currencyBase: country.currency.code,
+      items: [],
+      photos: [],
+      recentReviews: [],
+      googleRating: restaurant.rating,
+      googleReviewsCount: restaurant.reviewsCount,
+      websiteUri: restaurant.websiteUri,
+      summaryEs: restaurant.description || '',
+      menuStatus: undefined,
+      source: 'google_places_live',
+    };
   });
-  const [isLoadingLivePhotos, setIsLoadingLivePhotos] = useState<boolean>(false);
-  const [livePhotosLoaded, setLivePhotosLoaded] = useState<boolean>(false);
 
-  // Convert VND to selected currency
-  const formatVndToEur = useCallback((vnd: number) => {
-    if (!foreignToVndRate || foreignToVndRate <= 0) return '';
-    const val = vnd / foreignToVndRate;
-    if (selectedCurrency === 'JPY') {
-      return `${Math.round(val).toLocaleString('es-ES')} ¥`;
-    }
-    const formatted = val.toFixed(2).replace('.', ',');
-    return `${formatted} ${currInfo.symbol}`;
-  }, [foreignToVndRate, selectedCurrency, currInfo]);
+  const [activeTab, setActiveTab] = useState<ModalTab>(
+    initialTab === 'photos' || initialTab === 'reviews' ? 'photos' : 'menu'
+  );
+  const [categoryFilter, setCategoryFilter] = useState<'all' | RestaurantMenuItem['category']>('all');
+  const [isLoadingMenu, setIsLoadingMenu] = useState<boolean>(!curatedMenu);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Fetch live Google Place photos and reviews for any restaurant
+  // Order / Waiter card state
+  const [orderQuantities, setOrderQuantities] = useState<Record<string, number>>({});
+  const [singleWaiterDish, setSingleWaiterDish] = useState<RestaurantMenuItem | null>(null);
+  const [showFullOrderWaiterModal, setShowFullOrderWaiterModal] = useState<boolean>(false);
+
+  // Photo OCR & Lightbox state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isScanningUpload, setIsScanningUpload] = useState<boolean>(false);
+  const [scanningPhotoId, setScanningPhotoId] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState<RestaurantReviewPhoto | null>(null);
+
+  useScrollLock(true);
+
+  // Close on Escape
   useEffect(() => {
-    let isCancelled = false;
-    const initialMenu =
-      findCuratedMenuForRestaurant(restaurant) ||
-      CURATED_RESTAURANT_MENUS[restaurant.id] ||
-      generateSmartMenuForRestaurant(restaurant);
-    setMenuData(initialMenu);
-
-    const fetchLiveMenuAndPhotos = async () => {
-      setIsLoadingLivePhotos(true);
-      try {
-        const response = await fetch('/api/restaurants/menu', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            restaurantId: restaurant.id,
-            name: restaurant.name,
-            address: restaurant.address,
-            city: restaurant.city,
-            placeId: restaurant.source === 'google_live' ? restaurant.id : undefined,
-          }),
-        });
-
-        if (!response.ok) throw new Error('Failed to load live menu details');
-        const json = await response.json();
-
-        if (json.success && json.data && !isCancelled) {
-          const liveData = json.data;
-
-          setMenuData((prev) => {
-            const incomingLivePhotos: RestaurantReviewPhoto[] = Array.isArray(liveData.photos) ? liveData.photos : [];
-            const hasRealGooglePhotos = incomingLivePhotos.some((p) => p.url?.includes('/api/restaurants/photo'));
-
-            // Keep verified legible menu boards & customer receipts from prev, and if real Google Maps
-            // photos exist for this restaurant, prioritize them for dish & atmosphere shots
-            const basePhotos = hasRealGooglePhotos
-              ? (prev.photos || []).filter((p) => p.category === 'menu_board' || p.category === 'bill' || p.isLegibleMenu)
-              : (prev.photos || []);
-
-            const mergedPhotos = [
-              ...basePhotos,
-              ...incomingLivePhotos,
-            ];
-
-            // Deduplicate photos by ID or URL
-            const seen = new Set<string>();
-            const distinctPhotos: RestaurantReviewPhoto[] = [];
-            for (const p of mergedPhotos) {
-              if (p.url && !seen.has(p.url)) {
-                seen.add(p.url);
-                distinctPhotos.push(p);
-              }
-            }
-
-            return {
-              ...prev,
-              photos: distinctPhotos.length > 0 ? distinctPhotos : prev.photos,
-              recentReviews: (liveData.recentReviews && liveData.recentReviews.length > 0)
-                ? liveData.recentReviews
-                : prev.recentReviews,
-              googleRating: liveData.googleRating || prev.googleRating,
-              googleReviewsCount: liveData.googleReviewsCount || prev.googleReviewsCount,
-              source: hasRealGooglePhotos ? 'google_places_live' : (liveData.source || prev.source),
-            };
-          });
-          setLivePhotosLoaded(true);
-        }
-      } catch (err) {
-        console.warn('Could not load live Google review photos:', err);
-      } finally {
-        if (!isCancelled) {
-          setIsLoadingLivePhotos(false);
-        }
-      }
-    };
-
-    fetchLiveMenuAndPhotos();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [restaurant]);
-
-  // Voice synthesis for Vietnamese dish pronunciation
-  const speakVietnamese = (text: string) => {
-    speakVietnameseNatural(text, `menu-${text.slice(0, 20)}`);
-  };
-
-  // Filtered dishes
-  const filteredDishes = useMemo(() => {
-    if (categoryFilter === 'all') return menuData.items;
-    return menuData.items.filter((item) => item.category === categoryFilter);
-  }, [menuData.items, categoryFilter]);
-
-  // Filtered Photos
-  const filteredPhotos = useMemo(() => {
-    if (photoCategory === 'all') return menuData.photos;
-    return menuData.photos.filter((p) => p.category === photoCategory);
-  }, [menuData.photos, photoCategory]);
-
-  // Order Calculations
-  const orderSummary = useMemo(() => {
-    let totalVnd = 0;
-    let totalItems = 0;
-    const selectedList: { item: RestaurantMenuItem; qty: number }[] = [];
-
-    menuData.items.forEach((item) => {
-      const qty = orderQuantities[item.id] || 0;
-      if (qty > 0) {
-        totalVnd += item.priceVnd * qty;
-        totalItems += qty;
-        selectedList.push({ item, qty });
-      }
-    });
-
-    // Bill suggestions
-    let billSuggestion = '';
-    if (totalVnd > 0) {
-      const thousands = Math.round(totalVnd / 1000);
-      if (thousands <= 50) {
-        billSuggestion = 'Prepara 1 billete de 50k o 2 de 20k';
-      } else if (thousands <= 100) {
-        billSuggestion = 'Prepara 1 billete de 100k';
-      } else if (thousands <= 200) {
-        billSuggestion = 'Prepara 1 o 2 billetes de 100k o 1 de 200k';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (lightboxPhoto) {
+        setLightboxPhoto(null);
+      } else if (singleWaiterDish) {
+        setSingleWaiterDish(null);
+      } else if (showFullOrderWaiterModal) {
+        setShowFullOrderWaiterModal(false);
       } else {
-        billSuggestion = `Aprox. ${(Math.ceil(totalVnd / 100000) * 100).toLocaleString()}k en billetes grandes`;
+        onClose();
       }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxPhoto, singleWaiterDish, showFullOrderWaiterModal, onClose]);
+
+  const fetchLiveMenu = async (forceRefresh = false) => {
+    setIsLoadingMenu(true);
+    setLoadError(null);
+    try {
+      const resp = await fetch('/api/restaurants/menu', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          restaurantId: restaurant.id,
+          placeId: restaurant.id.startsWith('gplace-') ? restaurant.id : undefined,
+          name: restaurant.name,
+          address: restaurant.address,
+          city: restaurant.city,
+          countryCode: country.code,
+          countryName: country.nameEs,
+          currencyCode: country.currency.code,
+          currencySymbol: country.currency.symbol,
+          localLanguageName: country.language.nameEs,
+          forceRefresh,
+        }),
+      });
+      const json = await resp.json();
+      if (resp.ok && json.success && json.data) {
+        const live = json.data as RestaurantMenuData;
+        const normalizedLiveItems = normalizeExtractedMenuItems(
+          (live.items || []).map((it) => ({
+            id: it.id,
+            nameLocal: it.nameVi,
+            nameEs: it.nameEs,
+            description: it.description,
+            priceLocal: it.priceVnd,
+            category: it.category,
+            dietary: it.dietary,
+            isSignature: it.isSignature,
+          })),
+          country.currency.code,
+          'live'
+        );
+
+        setMenuData((prev) => {
+          const finalItems =
+            normalizedLiveItems.length > 0
+              ? mergeMenuItems(prev.menuStatus === 'from_photo' ? prev.items : [], normalizedLiveItems)
+              : prev.items;
+          return {
+            ...prev,
+            restaurantName: live.restaurantName || prev.restaurantName,
+            items: finalItems,
+            photos: live.photos && live.photos.length > 0 ? live.photos : prev.photos,
+            recentReviews:
+              live.recentReviews && live.recentReviews.length > 0
+                ? live.recentReviews
+                : prev.recentReviews,
+            googleRating: live.googleRating ?? prev.googleRating,
+            googleReviewsCount: live.googleReviewsCount ?? prev.googleReviewsCount,
+            websiteUri: live.websiteUri || prev.websiteUri,
+            summaryEs: live.summaryEs || prev.summaryEs,
+            sources: live.sources && live.sources.length > 0 ? live.sources : prev.sources,
+            menuStatus:
+              prev.menuStatus === 'from_photo'
+                ? 'from_photo'
+                : normalizedLiveItems.length > 0
+                ? live.menuStatus || 'verified_online'
+                : prev.items.length > 0
+                ? prev.menuStatus || 'curated'
+                : 'not_found',
+            source: live.source || prev.source,
+          };
+        });
+      } else {
+        setLoadError('No se pudo consultar la carta en este momento.');
+      }
+    } catch {
+      setLoadError('Sin conexión para cargar la carta en vivo.');
+    } finally {
+      setIsLoadingMenu(false);
     }
+  };
 
-    return { totalVnd, totalItems, selectedList, billSuggestion };
-  }, [menuData.items, orderQuantities]);
+  useEffect(() => {
+    let active = true;
+    if (active) {
+      fetchLiveMenu(false);
+    }
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restaurant.id, country.code]);
 
-  const updateQuantity = (dishId: string, delta: number) => {
-    setOrderQuantities((prev) => {
-      const current = prev[dishId] || 0;
-      const next = Math.max(0, current + delta);
-      if (next === 0) {
-        const copy = { ...prev };
-        delete copy[dishId];
-        return copy;
+  // Scan user-uploaded menu photo (camera or gallery)
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsScanningUpload(true);
+    setScanNotice(null);
+    setActiveTab('menu');
+
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      const resp = await fetch('/api/restaurants/scan-menu-photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          restaurantName: restaurant.name,
+          countryName: country.nameEs,
+          currencyCode: country.currency.code,
+          localLanguageName: country.language.nameEs,
+        }),
+      });
+      const json = await resp.json();
+      if (resp.ok && json.success && json.data) {
+        const rawItems = Array.isArray(json.data.items)
+          ? json.data.items
+          : Array.isArray(json.data.extractedDishes)
+          ? json.data.extractedDishes
+          : [];
+        const scannedItems = normalizeExtractedMenuItems(rawItems, country.currency.code, 'ocr');
+
+        if (scannedItems.length > 0) {
+          setMenuData((prev) => ({
+            ...prev,
+            items: mergeMenuItems(prev.items, scannedItems),
+            menuStatus: 'from_photo',
+            photos: [
+              {
+                id: `user-menu-${Date.now()}`,
+                url: dataUrl,
+                width: 1200,
+                height: 900,
+                caption: 'Foto de la carta escaneada por ti',
+                category: 'menu_board',
+                authorName: 'Tu cámara',
+                relativeTime: 'Ahora',
+                isLegibleMenu: true,
+                isAiScanned: true,
+              },
+              ...prev.photos,
+            ],
+          }));
+          setCategoryFilter('all');
+          setScanNotice({
+            type: 'success',
+            text: `Listo: ${scannedItems.length} platos extraídos y traducidos de tu foto.`,
+          });
+        } else {
+          setScanNotice({
+            type: 'info',
+            text: 'No se detectó texto legible de carta en esa foto. Prueba con una foto más nítida y centrada.',
+          });
+        }
+      } else {
+        setScanNotice({
+          type: 'error',
+          text: json.error || 'No se pudo analizar la foto de la carta.',
+        });
       }
-      return { ...prev, [dishId]: next };
-    });
+    } catch {
+      setScanNotice({
+        type: 'error',
+        text: 'Error de conexión al escanear la foto.',
+      });
+    } finally {
+      setIsScanningUpload(false);
+    }
   };
 
-  const copyOrderTextToClipboard = () => {
-    if (orderSummary.selectedList.length === 0) return;
-    const lines = [
-      `Xin chào! Làm ơn cho tôi gọi món tại ${restaurant.name}:`,
-      ...orderSummary.selectedList.map(
-        (s) => `• ${s.qty}x ${s.item.nameVi} (${(s.item.priceVnd / 1000).toLocaleString()}k ₫)`
-      ),
-      `Tổng tiền: ${(orderSummary.totalVnd / 1000).toLocaleString()}k ₫ (${formatVndToEur(orderSummary.totalVnd)})`,
-      'Cảm ơn bạn rất nhiều!',
-    ].join('\n');
-
-    navigator.clipboard?.writeText(lines);
-    setCopiedNotification('¡Pedido copiado al portapapeles!');
-    setTimeout(() => setCopiedNotification(null), 3000);
-  };
-
-  // AI OCR Scanner for any individual photo
-  const handleScanPhoto = async (photo: RestaurantReviewPhoto) => {
-    setIsScanningPhotoId(photo.id);
+  // Scan an existing Google Maps photo from the gallery and promote dishes straight to Carta
+  const handleScanExistingPhoto = async (photo: RestaurantReviewPhoto) => {
+    setScanningPhotoId(photo.id);
+    setScanNotice(null);
     try {
       const resp = await fetch('/api/restaurants/scan-menu-photo', {
         method: 'POST',
@@ -298,232 +363,192 @@ export const RestaurantMenuModal: React.FC<RestaurantMenuModalProps> = ({
           imageUrl: photo.url,
           photoRef: photo.photoReference,
           restaurantName: restaurant.name,
+          countryName: country.nameEs,
+          currencyCode: country.currency.code,
+          localLanguageName: country.language.nameEs,
         }),
       });
-      const resJson = await resp.json();
-      if (resJson.success && resJson.data) {
-        const { extractedDishes, extractedMenuText, isLegibleMenu, menuTitle, category } = resJson.data;
-        setMenuData((prev) => ({
-          ...prev,
-          photos: prev.photos.map((p) => {
-            if (p.id === photo.id) {
-              return {
-                ...p,
-                category: category || p.category,
-                isLegibleMenu: Boolean(isLegibleMenu || (extractedDishes && extractedDishes.length > 0)),
-                extractedDishes: extractedDishes && extractedDishes.length > 0 ? extractedDishes : p.extractedDishes,
-                extractedMenuText: extractedMenuText || p.extractedMenuText,
-                caption: p.caption.includes('Carta') || p.caption.includes('Menú') ? p.caption : `📋 ${menuTitle || 'Carta escaneada'} (Precios detectados)`,
-                isAiScanned: true,
-              };
-            }
-            return p;
-          }),
-        }));
-        setCopiedNotification(`¡${(extractedDishes || []).length} platos con precios detectados en la foto!`);
-        setTimeout(() => setCopiedNotification(null), 3500);
-      }
-    } catch (err) {
-      console.warn('Scan menu photo failed:', err);
-      setCopiedNotification('No se pudo escanear la foto en este momento.');
-      setTimeout(() => setCopiedNotification(null), 3000);
-    } finally {
-      setIsScanningPhotoId(null);
-    }
-  };
+      const json = await resp.json();
+      if (resp.ok && json.success && json.data) {
+        const rawItems = Array.isArray(json.data.items)
+          ? json.data.items
+          : Array.isArray(json.data.extractedDishes)
+          ? json.data.extractedDishes
+          : [];
+        const scannedItems = normalizeExtractedMenuItems(rawItems, country.currency.code, 'ocr-map');
 
-  // Live search for more menu photos with prices from reviews
-  const handleFetchMoreMenuPhotos = async () => {
-    setIsSearchingReviewPhotos(true);
-    try {
-      const resp = await fetch('/api/restaurants/menu-photos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          restaurantId: restaurant.id,
-          name: restaurant.name,
-          address: restaurant.address,
-          city: restaurant.city,
-          placeId: restaurant.source === 'google_live' ? restaurant.id : undefined,
-        }),
-      });
-      const resJson = await resp.json();
-      if (resJson.success && Array.isArray(resJson.photos) && resJson.photos.length > 0) {
-        setMenuData((prev) => {
-          const seen = new Set(prev.photos.map((p) => p.url));
-          const newPhotos = resJson.photos.filter((p: RestaurantReviewPhoto) => !seen.has(p.url));
-          return {
+        if (scannedItems.length > 0) {
+          setMenuData((prev) => ({
             ...prev,
-            photos: [...newPhotos, ...prev.photos],
-          };
-        });
-        setCopiedNotification(`¡${resJson.photos.length} fotos de reseñas encontradas!`);
-        setTimeout(() => setCopiedNotification(null), 3500);
-      } else {
-        setCopiedNotification('No se encontraron fotos adicionales en Google Reviews.');
-        setTimeout(() => setCopiedNotification(null), 3000);
+            items: mergeMenuItems(prev.items, scannedItems),
+            menuStatus: 'from_photo',
+            photos: prev.photos.map((p) =>
+              p.id === photo.id ? { ...p, isAiScanned: true, isLegibleMenu: true } : p
+            ),
+          }));
+          setCategoryFilter('all');
+          setActiveTab('menu');
+          setScanNotice({
+            type: 'success',
+            text: `Hemos extraído ${scannedItems.length} platos de la foto y los hemos añadido a la carta.`,
+          });
+        } else {
+          setScanNotice({
+            type: 'info',
+            text: 'Esta foto no contiene una carta legible. Prueba con otra o sube una foto directa.',
+          });
+        }
       }
-    } catch (err) {
-      console.warn('Fetch review menu photos error:', err);
-    } finally {
-      setIsSearchingReviewPhotos(false);
-    }
-  };
-
-  // Upload or analyze user provided menu photo
-  const handleAnalyzeCustomPhoto = async (photoPayload: string) => {
-    if (!photoPayload.trim()) return;
-    setIsScanningPhotoId('custom-upload');
-    try {
-      const isBase64 = photoPayload.startsWith('data:');
-      const resp = await fetch('/api/restaurants/scan-menu-photo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageUrl: isBase64 ? undefined : photoPayload.trim(),
-          imageBase64: isBase64 ? photoPayload.trim() : undefined,
-          restaurantName: restaurant.name,
-        }),
+    } catch {
+      setScanNotice({
+        type: 'error',
+        text: 'No se pudo analizar esta foto ahora mismo.',
       });
-      const resJson = await resp.json();
-      if (resJson.success && resJson.data) {
-        const { extractedDishes, extractedMenuText, menuTitle } = resJson.data;
-        const newPhoto: RestaurantReviewPhoto = {
-          id: `custom-photo-${Date.now()}`,
-          url: photoPayload.trim(),
-          width: 1200,
-          height: 1400,
-          caption: `📋 ${menuTitle || 'Carta con precios analizada'}`,
-          category: 'menu_board',
-          isLegibleMenu: true,
-          authorName: 'Foto aportada por viajero',
-          relativeTime: 'Ahora mismo',
-          reviewSnippet: 'Carta con precios extraída en tiempo real con IA.',
-          extractedDishes: extractedDishes || [],
-          extractedMenuText: extractedMenuText || '',
-          isAiScanned: true,
-        };
-        setMenuData((prev) => ({
-          ...prev,
-          photos: [newPhoto, ...prev.photos],
-        }));
-        setShowUploadModal(false);
-        setCustomPhotoInput('');
-        setActiveTab('photos');
-        setPhotoCategory('menu_board');
-        setCopiedNotification(`¡Carta analizada! ${(extractedDishes || []).length} platos con precios extraídos.`);
-        setTimeout(() => setCopiedNotification(null), 3500);
-      }
-    } catch (err) {
-      console.warn('Custom photo scan error:', err);
     } finally {
-      setIsScanningPhotoId(null);
+      setScanningPhotoId(null);
     }
   };
 
-  const menuPhotosCount = useMemo(() => {
-    return menuData.photos.filter((p) => p.category === 'menu_board' || p.category === 'bill' || p.isLegibleMenu).length;
-  }, [menuData.photos]);
+  const formatLocal = (amount: number) => formatLocalCurrency(amount, country);
 
-  const billPhotosCount = useMemo(() => {
-    return menuData.photos.filter((p) => p.category === 'bill').length;
-  }, [menuData.photos]);
+  const formatHome = (localAmount: number) => {
+    if (!localAmount || localAmount <= 0 || !homeToLocalRate) return '';
+    const converted = localAmount / homeToLocalRate;
+    return `~${converted.toFixed(2).replace('.', ',')} ${homeCurrencyInfo.symbol}`;
+  };
 
-  // Keyboard navigation for photo lightbox
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (selectedPhotoIndex === null) return;
-      if (e.key === 'Escape') {
-        setSelectedPhotoIndex(null);
-        setZoomLevel(1);
-        setPanPosition({ x: 0, y: 0 });
-      } else if (e.key === 'ArrowRight') {
-        setSelectedPhotoIndex((prev) => (prev !== null && prev < menuData.photos.length - 1 ? prev + 1 : 0));
-        setZoomLevel(1);
-        setPanPosition({ x: 0, y: 0 });
-      } else if (e.key === 'ArrowLeft') {
-        setSelectedPhotoIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : menuData.photos.length - 1));
-        setZoomLevel(1);
-        setPanPosition({ x: 0, y: 0 });
+  const availableCategories = useMemo(() => {
+    const set = new Set<RestaurantMenuItem['category']>();
+    menuData.items.forEach((it) => set.add(it.category));
+    return Array.from(set);
+  }, [menuData.items]);
+
+  const filteredItems = useMemo(() => {
+    if (categoryFilter === 'all') return menuData.items;
+    return menuData.items.filter((it) => it.category === categoryFilter);
+  }, [menuData.items, categoryFilter]);
+
+  const orderSummary = useMemo(
+    () => buildWaiterOrderSummary(menuData.items, orderQuantities),
+    [menuData.items, orderQuantities]
+  );
+
+  const updateQty = (id: string, delta: number) => {
+    setOrderQuantities((prev) => {
+      const next = Math.max(0, (prev[id] || 0) + delta);
+      if (next === 0) {
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedPhotoIndex, menuData.photos.length]);
+      return { ...prev, [id]: next };
+    });
+  };
+
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `${restaurant.name} ${restaurant.address || restaurant.city || country.nameEs}`.trim()
+  )}`;
+
+  const statusText = useMemo(() => {
+    switch (menuData.menuStatus) {
+      case 'from_photo':
+        return 'Carta extraída y traducida desde foto';
+      case 'verified_online':
+        return 'Carta extraída de web oficial y fuentes online';
+      case 'from_reviews':
+        return 'Platos y precios extraídos de reseñas reales de comensales';
+      case 'curated':
+        return 'Carta de referencia verificada';
+      default:
+        return '';
+    }
+  }, [menuData.menuStatus]);
 
   if (typeof document === 'undefined') return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-[#0B1714]/80 backdrop-blur-md overflow-hidden animate-fade-overlay"
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-xs animate-fade-overlay"
       onClick={onClose}
     >
-      {/* Modal Container */}
+      {/* Hidden Camera / File Input for Instant Menu OCR */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleFileSelected}
+      />
+
       <div
-        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-[#11221E] border border-white/15 rounded-[22px] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.75)] overflow-hidden text-white animate-fade-in"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Carta de ${restaurant.name}`}
+        className="relative w-full max-w-3xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col bg-[#FAFAFA] dark:bg-[#111113] text-[#18181B] dark:text-[#F4F4F5] rounded-t-3xl sm:rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] shadow-2xl overflow-hidden animate-fade-in"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Header Banner */}
-        <div className="bg-[#11221E] relative px-4 py-4 sm:px-6 sm:py-5 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
-          <div className="min-w-0 pr-2">
-            <div className="flex items-center gap-2 flex-wrap mb-1.5">
-              <span className="px-2.5 py-0.5 rounded-lg bg-white/10 text-[#7BE3C0] text-[10px] font-semibold tracking-wider uppercase flex items-center gap-1.5 border border-white/15 font-mono">
-                <UtensilsCrossed className="w-3 h-3 text-[#5EEAD4]" />
-                Carta & Menú
-              </span>
-              {restaurant.michelinGuide && (
-                <span className="px-2.5 py-0.5 rounded-lg bg-[#C2272D]/25 text-[#FCA5A5] text-[10px] font-semibold border border-[#C2272D]/40 font-mono uppercase tracking-wider">
-                  Michelin {restaurant.michelinGuide}
-                </span>
-              )}
-              <span className="px-2.5 py-0.5 rounded-lg bg-white/8 text-white/90 text-[10px] font-semibold flex items-center gap-1 border border-white/10 font-mono tabular-nums">
-                <span className="text-[#5EEAD4]">★</span> {(menuData.googleRating || restaurant.rating).toFixed(1)} ({(menuData.googleReviewsCount || restaurant.reviewsCount).toLocaleString('es-ES')})
-              </span>
-              {menuPhotosCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('photos');
-                    setPhotoCategory('menu_board');
-                  }}
-                  className="px-2.5 py-0.5 rounded-lg bg-[#0F6251] hover:bg-[#137A65] text-white font-semibold text-[10px] flex items-center gap-1 cursor-pointer transition-colors font-mono uppercase tracking-wider border border-[#5EEAD4]/30"
-                  title="Ver fotos reales de la carta con precios de las reseñas"
-                >
-                  <span>{menuPhotosCount} cartas con precios</span>
-                </button>
-              )}
-              {menuData.source === 'google_places_live' && (
-                <span className="px-2.5 py-0.5 rounded-lg bg-[#0F6251]/40 text-[#7BE3C0] text-[10px] font-semibold flex items-center gap-1 border border-[#5EEAD4]/30 font-mono uppercase tracking-wider">
-                  <ShieldCheck className="w-3 h-3 text-[#5EEAD4]" />
-                  Google Maps en vivo
-                </span>
-              )}
+        {/* Clean Header */}
+        <div className="bg-white dark:bg-[#1A1A1E] px-4 py-4 sm:px-6 border-b border-[#ECECF0] dark:border-[#2B2B33] flex items-start justify-between gap-3 shrink-0">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display font-bold text-lg sm:text-xl text-[#18181B] dark:text-[#F4F4F5] leading-tight truncate">
+                {restaurant.name}
+              </h2>
+              <button
+                type="button"
+                onClick={() =>
+                  speakLocalLanguage(restaurant.nameVi || restaurant.name, country.language.bcp47)
+                }
+                className="w-8 h-8 rounded-full bg-[#F3F3F5] dark:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] hover:bg-[#FFF1F2] hover:text-[#E5484D] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                title="Escuchar pronunciación del local"
+                aria-label={`Pronunciar ${restaurant.name}`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            <h2 className="text-xl sm:text-2xl font-serif font-bold text-white tracking-tight flex items-center gap-2 truncate">
-              {restaurant.name}
-            </h2>
-            <p className="text-xs sm:text-sm text-white/70 truncate mt-0.5">
-              <span className="text-[#7BE3C0] font-serif italic">{restaurant.nameVi}</span> · {restaurant.district}, {restaurant.city}
+            <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] mt-1 flex items-center gap-1.5 flex-wrap">
+              <span className="font-semibold text-[#18181B] dark:text-[#F4F4F5] tabular-nums">
+                <span className="text-[#E5484D] dark:text-[#F06469]">★</span> {(menuData.googleRating || restaurant.rating).toFixed(1)}
+              </span>
+              <span className="tabular-nums">
+                ({(menuData.googleReviewsCount || restaurant.reviewsCount).toLocaleString('es-ES')})
+              </span>
+              <span>·</span>
+              <span className="truncate">{restaurant.district || restaurant.city}</span>
+              {menuData.websiteUri && (
+                <>
+                  <span>·</span>
+                  <a
+                    href={menuData.websiteUri}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-[#E5484D] dark:text-[#F06469] hover:underline"
+                  >
+                    <Globe className="w-3 h-3" />
+                    <span>Web</span>
+                  </a>
+                </>
+              )}
             </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${restaurant.name} ${restaurant.address || restaurant.city || 'Vietnam'}`.trim())}`}
+              href={mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
-              title={`Ver ${restaurant.name} en Google Maps`}
+              className="min-h-[38px] px-3 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              title="Abrir en Google Maps"
             >
-              <MapPin className="w-3.5 h-3.5 text-[#FCA5A5]" />
-              <span className="hidden sm:inline">Ver en Maps</span>
+              <MapPin className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+              <span className="hidden sm:inline">Maps</span>
             </a>
 
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition-colors cursor-pointer border border-white/15 flex items-center justify-center shrink-0"
+              className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] flex items-center justify-center transition-colors cursor-pointer"
               aria-label="Cerrar carta"
             >
               <X className="w-5 h-5" />
@@ -531,537 +556,331 @@ export const RestaurantMenuModal: React.FC<RestaurantMenuModalProps> = ({
           </div>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="flex items-center px-4 sm:px-6 bg-[#0D1A17] border-b border-white/10 overflow-x-auto no-scrollbar shrink-0 gap-1 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('dishes')}
-            className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 border-b-2 cursor-pointer whitespace-nowrap ${
-              activeTab === 'dishes'
-                ? 'text-[#7BE3C0] border-[#5EEAD4] bg-[#5EEAD4]/8'
-                : 'text-white/60 border-transparent hover:text-white'
-            }`}
-          >
-            <UtensilsCrossed className="w-4 h-4" />
-            <span>Platos & Precios ({menuData.items.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('photos')}
-            className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 border-b-2 cursor-pointer whitespace-nowrap ${
-              activeTab === 'photos'
-                ? 'text-[#7BE3C0] border-[#5EEAD4] bg-[#5EEAD4]/8'
-                : 'text-white/60 border-transparent hover:text-white'
-            }`}
-          >
-            <Eye className="w-4 h-4" />
-            <span>Fotos & Carta ({menuData.photos.length})</span>
-            {isLoadingLivePhotos && (
-              <span className="w-2 h-2 rounded-full bg-[#5EEAD4] ml-0.5" />
-            )}
-          </button>
-
-          {menuData.recentReviews && menuData.recentReviews.length > 0 && (
+        {/* 2 Focused Tabs */}
+        <div className="bg-white dark:bg-[#1A1A1E] px-4 sm:px-6 border-b border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setActiveTab('reviews')}
-              className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 border-b-2 cursor-pointer whitespace-nowrap ${
-                activeTab === 'reviews'
-                  ? 'text-[#7BE3C0] border-[#5EEAD4] bg-[#5EEAD4]/8'
-                  : 'text-white/60 border-transparent hover:text-white'
+              onClick={() => setActiveTab('menu')}
+              className={`min-h-[44px] px-3.5 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${
+                activeTab === 'menu'
+                  ? 'border-[#E5484D] dark:border-[#F06469] text-[#18181B] dark:text-[#F4F4F5]'
+                  : 'border-transparent text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
               }`}
             >
-              <MessageSquare className="w-4 h-4" />
-              <span>Opiniones ({menuData.recentReviews.length})</span>
+              <UtensilsCrossed className="w-4 h-4" />
+              <span>Carta</span>
+              {menuData.items.length > 0 && (
+                <span className="text-xs opacity-70 tabular-nums">({menuData.items.length})</span>
+              )}
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('photos')}
+              className={`min-h-[44px] px-3.5 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${
+                activeTab === 'photos'
+                  ? 'border-[#E5484D] dark:border-[#F06469] text-[#18181B] dark:text-[#F4F4F5]'
+                  : 'border-transparent text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
+              }`}
+            >
+              <ImageIcon className="w-4 h-4" />
+              <span>Fotos y opiniones</span>
+              {(menuData.photos.length > 0 || (menuData.recentReviews?.length || 0) > 0) && (
+                <span className="text-xs opacity-70 tabular-nums">({menuData.photos.length})</span>
+              )}
+            </button>
+          </div>
 
           <button
             type="button"
-            onClick={() => setActiveTab('tips')}
-            className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 border-b-2 cursor-pointer whitespace-nowrap ${
-              activeTab === 'tips'
-                ? 'text-[#7BE3C0] border-[#5EEAD4] bg-[#5EEAD4]/8'
-                : 'text-white/60 border-transparent hover:text-white'
-            }`}
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isScanningUpload}
+            className="min-h-[36px] px-3 py-1.5 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+            title="Haz o sube una foto de la carta física para traducirla y ver precios"
           >
-            <HelpCircle className="w-4 h-4" />
-            <span>Cómo pedir</span>
+            {isScanningUpload ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Camera className="w-3.5 h-3.5" />
+            )}
+            <span>{isScanningUpload ? 'Leyendo...' : 'Escanear carta'}</span>
           </button>
         </div>
 
-        {/* Modal Scrollable Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
-          {/* TAB 1: Platos & Precios */}
-          {activeTab === 'dishes' && (
-            <div className="space-y-4">
-              {/* Category Filter */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
-                {(
-                  [
-                    { id: 'all', label: 'Todos' },
-                    { id: 'Platos Principales', label: 'Platos Principales' },
-                    { id: 'Entrantes & Frituras', label: 'Entrantes & Frituras' },
-                    { id: 'Bebidas & Cafés', label: 'Bebidas & Cafés' },
-                    { id: 'Postres & Extras', label: 'Postres & Extras' },
-                  ] as const
-                ).map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setCategoryFilter(cat.id)}
-                    className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                      categoryFilter === cat.id
-                        ? 'bg-[#0F6251] text-white font-semibold border border-[#5EEAD4]/40'
-                        : 'bg-white/8 text-white/75 hover:bg-white/15 border border-white/10'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Quick Access Banner to Official Menu Board & Receipt */}
-              <div className="p-3.5 bg-[#162C27] border border-white/12 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start sm:items-center gap-2.5 text-xs text-white/85">
-                  <Sparkles className="w-4 h-4 text-[#5EEAD4] shrink-0 mt-0.5 sm:mt-0" />
-                  <span>
-                    Carta de <strong className="text-white">{restaurant.name}</strong>. Pulsa <strong className="text-[#7BE3C0]">"Mostrar"</strong> para enseñar el plato en vietnamita al camarero o el altavoz para escucharlo.
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const boardIdx = menuData.photos.findIndex((p) => p.category === 'menu_board');
-                      if (boardIdx !== -1) {
-                        setSelectedPhotoIndex(boardIdx);
-                        setZoomLevel(1);
-                        setPanPosition({ x: 0, y: 0 });
-                      } else {
-                        setActiveTab('photos');
-                        setPhotoCategory('menu_board');
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-[#0F6251] hover:bg-[#137A65] text-white border border-[#5EEAD4]/30 text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <span>Ver tablero Bảng Giá</span>
-                  </button>
-                  {billPhotosCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const billIdx = menuData.photos.findIndex((p) => p.category === 'bill');
-                        if (billIdx !== -1) {
-                          setSelectedPhotoIndex(billIdx);
-                          setZoomLevel(1);
-                          setPanPosition({ x: 0, y: 0 });
-                        } else {
-                          setActiveTab('photos');
-                          setPhotoCategory('bill');
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#7BE3C0] border border-white/15 text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <span>Ver cuenta real</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Dishes Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {filteredDishes.map((dish) => {
-                  const qty = orderQuantities[dish.id] || 0;
-                  return (
-                    <div
-                      key={dish.id}
-                      className={`p-4 rounded-2xl border transition-colors flex flex-col justify-between ${
-                        qty > 0
-                          ? 'bg-[#16362F] border-[#5EEAD4]/55 ring-1 ring-[#5EEAD4]/30'
-                          : 'bg-[#162C27] border-white/10 hover:border-white/25'
-                      }`}
-                    >
-                      <div>
-                        {/* Title & Signature Tag */}
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="font-bold text-base text-[#7BE3C0] leading-snug">
-                                {dish.nameVi}
-                              </h3>
-                              {dish.isSignature && (
-                                <span className="px-1.5 py-0.5 text-[10px] font-semibold uppercase rounded bg-[#0F6251] text-white border border-[#5EEAD4]/30">
-                                  Especialidad
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="text-xs font-semibold text-white mt-0.5">
-                              {dish.nameEs}
-                            </h4>
-                          </div>
-
-                          {/* Circular Audio Orb */}
-                          <button
-                            type="button"
-                            onClick={() => speakVietnamese(dish.nameVi)}
-                            className="w-9 h-9 rounded-full bg-white/10 hover:bg-[#0F6251] text-[#7BE3C0] hover:text-white border border-white/15 transition-colors cursor-pointer shrink-0 flex items-center justify-center"
-                            title="Escuchar pronunciación nativa en vietnamita"
-                            aria-label={`Pronunciar ${dish.nameVi}`}
-                          >
-                            <Volume2 className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        {/* Phonetics Guide */}
-                        {dish.phonetic && (
-                          <p className="text-[11px] text-white/60 italic mt-1 font-mono">
-                            "{dish.phonetic}"
-                          </p>
-                        )}
-
-                        {/* Description */}
-                        <p className="text-xs text-white/80 mt-2 leading-relaxed">
-                          {dish.description}
-                        </p>
-
-                        {/* Dietary Tags */}
-                        {dish.dietary && dish.dietary.length > 0 && (
-                          <div className="flex flex-wrap gap-1 mt-2.5">
-                            {dish.dietary.map((tag, idx) => (
-                              <span
-                                key={idx}
-                                className="px-2 py-0.5 text-[10px] rounded-md bg-white/8 text-white/75 border border-white/10"
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Card Bottom: Price, Show to Waiter, and Order Quantity */}
-                      <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap">
-                        <div>
-                          <div className="text-base font-bold text-white font-mono tabular-nums">
-                            {(dish.priceVnd / 1000).toLocaleString('es-ES')}k ₫
-                          </div>
-                          <div className="text-[11px] text-white/60 font-medium tabular-nums">
-                            {formatVndToEur(dish.priceVnd)}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setWaiterDish(dish)}
-                            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border border-white/15"
-                            title="Mostrar tarjeta con texto grande al camarero"
-                          >
-                            <Eye className="w-3.5 h-3.5 text-[#5EEAD4]" />
-                            <span>Mostrar</span>
-                          </button>
-
-                          {/* Counter (+ / -) */}
-                          <div className="flex items-center bg-[#0D1A17] rounded-lg p-0.5 border border-white/15">
-                            {qty > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => updateQuantity(dish.id, -1)}
-                                className="p-1.5 rounded text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                                aria-label="Restar ración"
-                              >
-                                <Minus className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            {qty > 0 && (
-                              <span className="px-2 text-xs font-bold text-[#7BE3C0] font-mono tabular-nums">
-                                {qty}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => updateQuantity(dish.id, 1)}
-                              className={`p-1.5 rounded text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
-                                qty > 0
-                                  ? 'bg-[#0F6251] text-white hover:bg-[#137A65]'
-                                  : 'text-white/85 hover:bg-white/10'
-                              }`}
-                              aria-label="Añadir a mi pedido"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              {qty === 0 && <span className="text-[11px] pr-1">Pedir</span>}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+        {/* Scrollable Content */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
+          {/* Scan Feedback Banner */}
+          {scanNotice && (
+            <div
+              className={`px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2 border ${
+                scanNotice.type === 'success'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  : scanNotice.type === 'error'
+                  ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-900/50'
+                  : 'bg-white dark:bg-[#1A1A1E] text-[#52525B] dark:text-[#A1A1AA] border-[#ECECF0] dark:border-[#2B2B33]'
+              }`}
+            >
+              <span>{scanNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setScanNotice(null)}
+                className="p-1 opacity-70 hover:opacity-100 cursor-pointer"
+                aria-label="Cerrar aviso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
-          {/* TAB 2: FOTOS DE REVIEWS & CARTA */}
-          {activeTab === 'photos' && (
+          {/* TAB 1: CARTA */}
+          {activeTab === 'menu' && (
             <div className="space-y-4">
-              {/* Review Photos Action Bar */}
-              <div className="p-3.5 bg-[#162C27] border border-white/12 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-full bg-white/10 text-[#7BE3C0] flex items-center justify-center shrink-0 border border-white/15">
-                    <Eye className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-semibold text-white flex items-center gap-2 flex-wrap">
-                      <span>Tableros de precios (Bảng Giá) y fotos reales</span>
-                      <span className="px-2 py-0.5 rounded-md bg-[#0F6251]/50 text-[#7BE3C0] font-mono text-[10px] font-semibold border border-[#5EEAD4]/30">
-                        {menuPhotosCount} con precios
-                      </span>
-                    </h3>
-                    <p className="text-[11px] text-white/65 mt-0.5">
-                      Cartas en alta definición, tickets de caja (hóa đơn) y fotos de comensales.
+              {/* Summary & Source Provenance */}
+              {(menuData.summaryEs || statusText) && !isLoadingMenu && (
+                <div className="space-y-1">
+                  {menuData.summaryEs && (
+                    <p className="text-sm text-[#3F3F46] dark:text-[#D4D4D8] leading-relaxed">
+                      {menuData.summaryEs}
                     </p>
+                  )}
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-[#63636B] dark:text-[#A1A1AA]">
+                    <span>{statusText}</span>
+                    {menuData.sources && menuData.sources.length > 0 && (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {menuData.sources.slice(0, 2).map((src, idx) => (
+                          <a
+                            key={idx}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#E5484D] dark:text-[#F06469] hover:underline"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            <span className="max-w-[240px] truncate">{src.title || 'Fuente'}</span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
+              )}
 
-                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {/* Category filter only when helpful (6+ items across 2+ categories) */}
+              {!isLoadingMenu && menuData.items.length >= 6 && availableCategories.length >= 2 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                   <button
                     type="button"
-                    onClick={handleFetchMoreMenuPhotos}
-                    disabled={isSearchingReviewPhotos}
-                    className="px-3 py-1.5 rounded-xl bg-[#0F6251] hover:bg-[#137A65] text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 border border-[#5EEAD4]/30"
+                    onClick={() => setCategoryFilter('all')}
+                    className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      categoryFilter === 'all'
+                        ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                        : 'bg-white dark:bg-[#1A1A1E] text-[#63636B] dark:text-[#A1A1AA] border border-[#ECECF0] dark:border-[#2B2B33]'
+                    }`}
                   >
-                    <Sparkles className={`w-3.5 h-3.5 ${isSearchingReviewPhotos ? 'animate-spin' : ''}`} />
-                    <span>{isSearchingReviewPhotos ? 'Buscando en Maps...' : 'Más fotos en Maps'}</span>
+                    Todos ({menuData.items.length})
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowUploadModal(true)}
-                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-white/15"
-                    title="Analizar mi propia foto de la carta o recibo"
-                  >
-                    <span>Analizar mi foto</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Photo Filter Bar */}
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
-                  {(
-                    [
-                      { id: 'all', label: `Todas (${menuData.photos.length})` },
-                      { id: 'menu_board', label: `Cartas con precios (${menuData.photos.filter(p => p.category === 'menu_board').length})` },
-                      { id: 'bill', label: `Cuentas (${billPhotosCount})` },
-                      { id: 'dish', label: `Platos (${menuData.photos.filter(p => p.category === 'dish').length})` },
-                      { id: 'atmosphere', label: `Local (${menuData.photos.filter(p => p.category === 'atmosphere').length})` },
-                    ] as const
-                  ).map((cat) => (
+                  {availableCategories.map((cat) => (
                     <button
-                      key={cat.id}
+                      key={cat}
                       type="button"
-                      onClick={() => setPhotoCategory(cat.id)}
-                      className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                        photoCategory === cat.id
-                          ? 'bg-[#0F6251] text-white font-semibold border border-[#5EEAD4]/40'
-                          : 'bg-white/8 text-white/75 hover:bg-white/15 border border-white/10'
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        categoryFilter === cat
+                          ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                          : 'bg-white dark:bg-[#1A1A1E] text-[#63636B] dark:text-[#A1A1AA] border border-[#ECECF0] dark:border-[#2B2B33]'
                       }`}
                     >
-                      {cat.label}
+                      {cat}
                     </button>
                   ))}
                 </div>
+              )}
 
-                <span className="text-xs text-white/60 flex items-center gap-1">
-                  <ZoomIn className="w-3.5 h-3.5 text-[#5EEAD4]" />
-                  Toca una imagen para ampliar
-                </span>
-              </div>
-
-              {/* Photos Grid */}
-              {filteredPhotos.length === 0 ? (
-                <div className="p-8 text-center text-white/65 bg-[#0D1A17] rounded-2xl border border-white/10 space-y-2.5">
-                  <p className="text-sm">No hay fotos en esta categoría.</p>
-                  <button
-                    type="button"
-                    onClick={() => setPhotoCategory('all')}
-                    className="px-3.5 py-2 rounded-xl bg-[#0F6251] hover:bg-[#137A65] text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Ver todas las fotos ({menuData.photos.length})
-                  </button>
+              {/* Loading Skeleton */}
+              {isLoadingMenu && menuData.items.length === 0 ? (
+                <div className="space-y-3 py-2">
+                  <div className="flex items-center gap-2.5 text-xs font-medium text-[#E5484D] dark:text-[#F06469]">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Buscando la carta real y precios de {restaurant.name}...</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[1, 2, 3, 4].map((n) => (
+                      <div
+                        key={n}
+                        className="h-28 rounded-2xl bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] animate-pulse p-4 space-y-2.5"
+                      >
+                        <div className="h-4 w-2/3 rounded bg-[#ECECF0] dark:bg-[#27272F]" />
+                        <div className="h-3 w-1/2 rounded bg-[#F3F3F5] dark:bg-[#232329]" />
+                        <div className="h-3 w-5/6 rounded bg-[#F3F3F5] dark:bg-[#232329]" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : filteredItems.length === 0 ? (
+                /* Honest Empty State */
+                <div className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl p-6 text-center space-y-4">
+                  <div className="w-11 h-11 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center mx-auto">
+                    <Camera className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 max-w-md mx-auto">
+                    <h3 className="font-display font-bold text-base text-[#18181B] dark:text-[#F4F4F5]">
+                      {loadError || 'No encontramos la carta publicada online'}
+                    </h3>
+                    <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
+                      Si estás en el restaurante o tienes una captura de su carta, súbela y la traducimos al instante con precios en {homeCurrencyInfo.code}.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isScanningUpload}
+                      className="min-h-[42px] px-4 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>Subir foto de la carta</span>
+                    </button>
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[42px] px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold flex items-center gap-2 transition-colors"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      <span>Ver en Google Maps</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => fetchLiveMenu(true)}
+                      className="min-h-[42px] px-3.5 py-2 rounded-full text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Reintentar</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
-                  {filteredPhotos.map((photo, index) => {
-                    const originalIndex = menuData.photos.findIndex((p) => p.id === photo.id);
-                    const isScanning = isScanningPhotoId === photo.id;
-                    const hasExtractedDishes = Array.isArray(photo.extractedDishes) && photo.extractedDishes.length > 0;
-                    const isSvgDocument = photo.url.startsWith('data:image/svg+xml');
-                    const isLiveGooglePhoto = photo.url.includes('/api/restaurants/photo');
+                /* Clean Dishes Grid */
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {filteredItems.map((dish) => {
+                    const qty = orderQuantities[dish.id] || 0;
+                    const hasPrice = dish.priceVnd > 0;
+                    const homePrice = hasPrice && selectedCurrency !== country.currency.code ? formatHome(dish.priceVnd) : '';
 
                     return (
                       <div
-                        key={photo.id}
-                        className="group relative bg-[#162C27] rounded-2xl overflow-hidden border border-white/12 hover:border-[#5EEAD4]/50 transition-colors flex flex-col justify-between"
+                        key={dish.id}
+                        className={`p-4 rounded-2xl bg-white dark:bg-[#1A1A1E] border transition-colors flex flex-col justify-between gap-3 ${
+                          qty > 0
+                            ? 'border-[#E5484D] dark:border-[#F06469] ring-1 ring-[#E5484D]/20 dark:ring-[#F06469]/25'
+                            : 'border-[#ECECF0] dark:border-[#2B2B33]'
+                        }`}
                       >
-                        {/* Image Box */}
-                        <div
-                          onClick={() => {
-                            setSelectedPhotoIndex(originalIndex !== -1 ? originalIndex : index);
-                            setZoomLevel(1);
-                            setPanPosition({ x: 0, y: 0 });
-                          }}
-                          className="relative aspect-4/3 w-full bg-[#0D1A17] overflow-hidden cursor-pointer flex items-center justify-center"
-                        >
-                          <img
-                            src={photo.url}
-                            alt={photo.caption}
-                            loading="lazy"
-                            className={`w-full h-full transition duration-300 ${
-                              isSvgDocument
-                                ? 'object-contain p-1.5 group-hover:scale-102'
-                                : 'object-cover group-hover:scale-105'
-                            }`}
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src =
-                                'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=800&q=80';
-                            }}
-                          />
-
-                          {/* Badges on top */}
-                          <div className="absolute top-2 left-2 flex flex-col gap-1 z-10">
-                            {photo.category === 'bill' && (
-                              <span className="px-2 py-0.5 rounded bg-[#1E5B70] text-white font-semibold text-[10px] flex items-center gap-1 font-mono uppercase tracking-wider">
-                                Cuenta / Hóa Đơn
-                              </span>
-                            )}
-                            {(photo.category === 'menu_board' || photo.isLegibleMenu) && photo.category !== 'bill' && (
-                              <span className="px-2 py-0.5 rounded bg-[#0F6251] text-white font-semibold text-[10px] flex items-center gap-1 font-mono uppercase tracking-wider">
-                                <Check className="w-3 h-3" />
-                                Carta Bảng Giá
-                              </span>
-                            )}
-                            {isLiveGooglePhoto && (
-                              <span className="px-2 py-0.5 rounded bg-[#11221E]/90 text-[#7BE3C0] border border-[#5EEAD4]/40 font-semibold text-[10px] font-mono">
-                                Google Maps
-                              </span>
-                            )}
-                            {photo.isAiScanned && (
-                              <span className="px-2 py-0.5 rounded bg-[#5EEAD4] text-[#11221E] font-bold text-[10px] font-mono">
-                                OCR
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Hover Zoom Hint Overlay */}
-                          <div className="absolute inset-0 bg-[#0B1714]/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
-                            <div className="px-3 py-1.5 rounded-lg bg-[#11221E]/95 text-[#7BE3C0] font-semibold text-xs flex items-center gap-1.5 border border-[#5EEAD4]/40 shadow-lg">
-                              <ZoomIn className="w-4 h-4" />
-                              <span>Ampliar con lupa</span>
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h3 className="font-semibold text-sm sm:text-base text-[#18181B] dark:text-[#F4F4F5] leading-snug">
+                                {dish.nameVi}
+                              </h3>
+                              {dish.nameEs && dish.nameEs.toLowerCase() !== dish.nameVi.toLowerCase() && (
+                                <p className="text-xs font-medium text-[#E5484D] dark:text-[#F06469] mt-0.5">
+                                  {dish.nameEs}
+                                </p>
+                              )}
                             </div>
-                          </div>
-                        </div>
 
-                        {/* Caption & Author Info */}
-                        <div className="p-3 bg-[#11221E] border-t border-white/10 space-y-2">
-                          <p className="text-xs font-semibold text-white line-clamp-2 leading-snug">
-                            {photo.caption}
-                          </p>
-                          <div className="flex items-center justify-between text-[11px] text-white/60">
-                            <span className="truncate max-w-[140px]">
-                              {photo.authorName ? `Foto: ${photo.authorName}` : 'Comensal verificado'}
-                            </span>
-                            {photo.relativeTime && (
-                              <span className="shrink-0 text-white/45">{photo.relativeTime}</span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => speakLocalLanguage(dish.nameVi, country.language.bcp47)}
+                              className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#E5484D] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                              title={`Pronunciar ${dish.nameVi}`}
+                              aria-label={`Pronunciar ${dish.nameVi}`}
+                            >
+                              <Volume2 className="w-4 h-4" />
+                            </button>
                           </div>
-                          {photo.reviewSnippet && (
-                            <p className="text-[11px] text-[#7BE3C0]/85 italic line-clamp-2">
-                              "{photo.reviewSnippet}"
+
+                          {dish.description && (
+                            <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
+                              {dish.description}
                             </p>
                           )}
 
-                          {/* Extracted Legible Dishes from Photo */}
-                          {hasExtractedDishes ? (
-                            <div className="pt-2 border-t border-white/10 space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                              <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#7BE3C0]">
-                                <div className="flex items-center gap-1">
-                                  <FileText className="w-3.5 h-3.5" />
-                                  <span>Precios extraídos ({photo.extractedDishes!.length})</span>
-                                </div>
-                                <span className="text-[10px] text-white/50 font-normal">Pulsa para pedir</span>
+                          {(dish.isSignature || (dish.dietary && dish.dietary.length > 0)) && (
+                            <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-medium pt-0.5">
+                              {[
+                                dish.isSignature ? 'Destacado' : null,
+                                ...(dish.dietary || []),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="pt-2.5 border-t border-[#F0F0F4] dark:border-[#25252C] flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            {hasPrice ? (
+                              <div className="flex items-baseline gap-1.5 flex-wrap">
+                                <span className="font-bold text-sm text-[#18181B] dark:text-[#F4F4F5] tabular-nums">
+                                  {formatLocal(dish.priceVnd)}
+                                </span>
+                                {homePrice && (
+                                  <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] tabular-nums">
+                                    {homePrice}
+                                  </span>
+                                )}
                               </div>
-                              <div className="space-y-1 max-h-36 overflow-y-auto no-scrollbar">
-                                {photo.extractedDishes!.map((dish, dIdx) => (
-                                  <div
-                                    key={dIdx}
-                                    className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-[#0D1A17] border border-white/10 text-[11px]"
+                            ) : (
+                              <span className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
+                                Precio en local
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setSingleWaiterDish(dish)}
+                              className="min-h-[34px] px-2.5 rounded-lg bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Mostrar en pantalla grande al camarero"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+                              <span>Mostrar</span>
+                            </button>
+
+                            <div className="flex items-center rounded-lg border border-[#E7E7EC] dark:border-[#2B2B33] bg-[#F5F5F7] dark:bg-[#232329]">
+                              {qty > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQty(dish.id, -1)}
+                                    className="w-8 h-8 flex items-center justify-center text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] cursor-pointer"
+                                    aria-label="Quitar uno"
                                   >
-                                    <div className="min-w-0">
-                                      <div className="font-semibold text-white truncate flex items-center gap-1">
-                                        <span>{dish.nameVi}</span>
-                                        <button
-                                          type="button"
-                                          onClick={() => speakVietnamese(dish.nameVi)}
-                                          className="text-white/50 hover:text-[#7BE3C0] cursor-pointer"
-                                          title={`Pronunciar ${dish.nameVi}`}
-                                        >
-                                          <Volume2 className="w-3 h-3" />
-                                        </button>
-                                      </div>
-                                      {dish.nameEs && (
-                                        <div className="text-[10px] text-white/55 truncate">{dish.nameEs}</div>
-                                      )}
-                                    </div>
-                                    <div className="text-right shrink-0 flex items-center gap-1">
-                                      <span className="font-mono font-bold text-[#7BE3C0] tabular-nums">
-                                        {(dish.priceVnd / 1000).toLocaleString('es-ES')}k ₫
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const matched = menuData.items.find((it) => it.nameVi.toLowerCase() === dish.nameVi.toLowerCase());
-                                          if (matched) {
-                                            updateQuantity(matched.id, 1);
-                                          } else {
-                                            setWaiterDish({
-                                              id: `photo-dish-${dIdx}`,
-                                              nameVi: dish.nameVi,
-                                              nameEs: dish.nameEs || dish.nameVi,
-                                              description: dish.notes || dish.nameEs || dish.nameVi,
-                                              priceVnd: dish.priceVnd,
-                                              category: 'Platos Principales',
-                                            });
-                                          }
-                                        }}
-                                        className="px-1.5 py-0.5 rounded bg-[#0F6251] hover:bg-[#137A65] text-white font-semibold text-[10px] cursor-pointer"
-                                        title="Añadir al pedido o mostrar al camarero"
-                                      >
-                                        + Pedir
-                                      </button>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="pt-2 border-t border-white/10">
+                                    <Minus className="w-3.5 h-3.5" />
+                                  </button>
+                                  <span className="px-1.5 text-xs font-bold text-[#E5484D] dark:text-[#F06469] tabular-nums">
+                                    {qty}
+                                  </span>
+                                </>
+                              )}
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleScanPhoto(photo);
-                                }}
-                                disabled={isScanning}
-                                className="w-full py-1.5 px-2 rounded-lg bg-white/8 hover:bg-[#0F6251] text-[#7BE3C0] hover:text-white border border-white/15 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                                onClick={() => updateQty(dish.id, 1)}
+                                className={`w-8 h-8 flex items-center justify-center rounded-r-lg transition-colors cursor-pointer ${
+                                  qty > 0
+                                    ? 'bg-[#E5484D] text-white hover:bg-[#D1383D]'
+                                    : 'rounded-lg text-[#E5484D] dark:text-[#F06469] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619]'
+                                }`}
+                                aria-label="Añadir al pedido"
+                                title="Añadir a mi pedido para el camarero"
                               >
-                                <Sparkles className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-                                <span>{isScanning ? 'Escaneando precios...' : 'Escanear precios (OCR)'}</span>
+                                <Plus className="w-3.5 h-3.5" />
                               </button>
                             </div>
-                          )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -1071,551 +890,352 @@ export const RestaurantMenuModal: React.FC<RestaurantMenuModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: RESEÑAS DE LA CARTA */}
-          {activeTab === 'reviews' && (
-            <div className="space-y-3.5">
-              <div className="p-3.5 bg-[#0D1A17] border border-white/10 rounded-xl flex items-center justify-between flex-wrap gap-2 text-xs text-white/80">
-                <div className="flex items-center gap-2">
-                  <span className="text-[#5EEAD4] font-bold text-sm tabular-nums">
-                    ★ {(menuData.googleRating || restaurant.rating).toFixed(1)}
-                  </span>
-                  <span>
-                    Basado en <strong>{(menuData.googleReviewsCount || restaurant.reviewsCount).toLocaleString('es-ES')}</strong> reseñas verificadas.
-                  </span>
+          {/* TAB 2: FOTOS Y OPINIONES */}
+          {activeTab === 'photos' && (
+            <div className="space-y-6">
+              {/* Real Google Maps Photos */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#63636B] dark:text-[#A1A1AA]">
+                    Fotos reales del local
+                  </h3>
+                  {menuData.photos.length > 0 && (
+                    <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA]">
+                      Si ves una foto de la carta, pulsa "Leer carta"
+                    </span>
+                  )}
                 </div>
-                <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${restaurant.name} ${restaurant.address || restaurant.city || 'Vietnam'}`.trim())}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[#7BE3C0] hover:text-white font-semibold underline flex items-center gap-1"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Ver todas las reseñas</span>
-                </a>
-              </div>
 
-              {menuData.recentReviews && menuData.recentReviews.length > 0 ? (
-                menuData.recentReviews.map((rev, idx) => (
-                  <div
-                    key={idx}
-                    className="p-4 rounded-2xl bg-[#162C27] border border-white/10 space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-full bg-[#0F6251] text-white font-bold text-xs flex items-center justify-center border border-[#5EEAD4]/30">
-                          {rev.authorName.charAt(0).toUpperCase()}
-                        </div>
-                        <span className="font-semibold text-sm text-white">{rev.authorName}</span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <span className="text-[#5EEAD4] font-bold text-xs">
-                          {'★'.repeat(Math.round(rev.rating || 5))}
-                        </span>
-                        <span className="text-[11px] text-white/50 ml-1">{rev.relativeTime}</span>
-                      </div>
-                    </div>
-                    <p className="text-xs text-white/80 leading-relaxed">
-                      "{rev.text}"
+                {menuData.photos.length === 0 ? (
+                  <div className="p-6 rounded-2xl bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] text-center space-y-2">
+                    <p className="text-xs text-[#63636B] dark:text-[#A1A1AA]">
+                      {isLoadingMenu
+                        ? 'Cargando fotos de Google Maps...'
+                        : 'No hay fotos disponibles aquí. Puedes verlas directamente en Google Maps.'}
                     </p>
+                    {!isLoadingMenu && (
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Abrir en Google Maps</span>
+                      </a>
+                    )}
                   </div>
-                ))
-              ) : (
-                <div className="p-6 text-center text-white/60 bg-[#162C27] rounded-2xl border border-white/10">
-                  <p className="text-xs">Cargando reseñas en vivo...</p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 4: CONSEJOS PARA PEDIR & TRUCOS */}
-          {activeTab === 'tips' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-[#162C27] border border-[#5EEAD4]/25 space-y-3">
-                <h3 className="font-semibold text-sm text-[#7BE3C0] flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[#5EEAD4]" />
-                  Consejos locales para comer en {restaurant.name}
-                </h3>
-                <ul className="space-y-2.5 text-xs text-white/85">
-                  {menuData.tipsForOrdering?.map((tip, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span className="text-[#5EEAD4] font-bold shrink-0">•</span>
-                      <span>{tip}</span>
-                    </li>
-                  ))}
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#5EEAD4] font-bold shrink-0">•</span>
-                    <span>
-                      <strong>Para pedir la cuenta:</strong> Llama amablemente al camarero diciendo <em className="text-[#7BE3C0] font-mono">"Em ơi, tính tiền!"</em> (Em oy, tin tien!).
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="text-[#5EEAD4] font-bold shrink-0">•</span>
-                    <span>
-                      <strong>Servilletas húmedas (Khăn lạnh):</strong> En muchos restaurantes tradicionales te pondrán una toallita envasada. Si la abres, suelen cobrar entre 2.000 ₫ y 5.000 ₫ (0,10 €) al final en la cuenta.
-                    </span>
-                  </li>
-                </ul>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {menuData.photos.map((photo) => {
+                      const isScanning = scanningPhotoId === photo.id;
+                      return (
+                        <div
+                          key={photo.id}
+                          className="rounded-2xl overflow-hidden bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] flex flex-col"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setLightboxPhoto(photo)}
+                            className="relative aspect-4/3 w-full bg-[#F3F3F5] dark:bg-[#232329] overflow-hidden cursor-pointer group"
+                          >
+                            <img
+                              src={photo.url}
+                              alt={photo.caption}
+                              loading="lazy"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          </button>
+                          <div className="p-2.5 flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] truncate">
+                              {photo.authorName || 'Google Maps'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleScanExistingPhoto(photo)}
+                              disabled={isScanning}
+                              className="px-2 py-1 rounded-lg bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+                              title="Extraer platos y precios si esta foto muestra la carta"
+                            >
+                              {isScanning ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : photo.isAiScanned ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Sparkles className="w-3 h-3" />
+                              )}
+                              <span>{isScanning ? 'Leyendo' : 'Leer carta'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              {/* Quick Vietnamese phrases for ordering */}
-              <div className="p-4 rounded-2xl bg-[#162C27] border border-white/10 space-y-3">
-                <h3 className="font-semibold text-sm text-white">
-                  Frases exprés para pedir comida
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <div className="p-3 rounded-xl bg-[#0D1A17] border border-white/10">
-                    <div className="font-bold text-[#7BE3C0]">Không cay, cảm ơn!</div>
-                    <div className="text-white/60 text-[11px] mt-0.5">Khom kai, cam on! (¡Sin picante, gracias!)</div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#0D1A17] border border-white/10">
-                    <div className="font-bold text-[#7BE3C0]">Cho tôi một phần này</div>
-                    <div className="text-white/60 text-[11px] mt-0.5">Cho toy mot fan nay (Póngame una ración de esto)</div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#0D1A17] border border-white/10">
-                    <div className="font-bold text-[#7BE3C0]">Cho tôi thêm nước đá</div>
-                    <div className="text-white/60 text-[11px] mt-0.5">Cho toy them noo-ok da (Póngame más hielo)</div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#0D1A17] border border-white/10">
-                    <div className="font-bold text-[#7BE3C0]">Có thanh toán thẻ không?</div>
-                    <div className="text-white/60 text-[11px] mt-0.5">Co tan toan te khom? (¿Aceptan pago con tarjeta?)</div>
-                  </div>
+              {/* Recent Reviews */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#63636B] dark:text-[#A1A1AA] flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Opiniones recientes</span>
+                  </h3>
+                  <a
+                    href={mapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>Ver todas</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
                 </div>
+
+                {menuData.recentReviews && menuData.recentReviews.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {menuData.recentReviews.slice(0, 5).map((rev, idx) => (
+                      <div
+                        key={idx}
+                        className="p-4 rounded-2xl bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#18181B] dark:text-[#F4F4F5] truncate">
+                            {rev.authorName}
+                          </span>
+                          <span className="text-[#63636B] dark:text-[#A1A1AA] shrink-0 tabular-nums">
+                            <span className="text-[#E5484D] dark:text-[#F06469] font-semibold mr-1.5">
+                              ★ {rev.rating}
+                            </span>
+                            {rev.relativeTime}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#52525B] dark:text-[#D4D4D8] leading-relaxed">
+                          "{rev.text}"
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl p-4">
+                    {isLoadingMenu
+                      ? 'Cargando reseñas...'
+                      : 'No hay reseñas cargadas para este local.'}
+                  </p>
+                )}
               </div>
             </div>
           )}
         </div>
 
-        {/* Sticky Order Bar / Bottom Action */}
+        {/* Slim Sticky Order Bar (only when user picks 1+ dishes) */}
         {orderSummary.totalItems > 0 && (
-          <div className="p-3.5 sm:p-4 bg-[#0D1A17] border-t border-[#5EEAD4]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 animate-fade-in">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#0F6251] text-white border border-[#5EEAD4]/40 flex items-center justify-center font-bold text-sm shrink-0">
-                {orderSummary.totalItems}
+          <div className="px-4 py-3 sm:px-6 bg-white dark:bg-[#1A1A1E] border-t border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-between gap-3 shrink-0">
+            <div className="min-w-0">
+              <div className="text-xs text-[#63636B] dark:text-[#A1A1AA]">
+                {orderSummary.totalItems} {orderSummary.totalItems === 1 ? 'plato seleccionado' : 'platos seleccionados'}
               </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-white/65 font-medium">Total estimado:</span>
-                  <span className="text-base font-bold text-[#7BE3C0] font-mono tabular-nums">
-                    {(orderSummary.totalVnd / 1000).toLocaleString('es-ES')}k ₫
+              {orderSummary.totalLocal > 0 && (
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-bold text-sm text-[#18181B] dark:text-[#F4F4F5] tabular-nums">
+                    {formatLocal(orderSummary.totalLocal)}
                   </span>
-                  <span className="text-xs text-white/80 font-semibold tabular-nums">
-                    ({formatVndToEur(orderSummary.totalVnd)})
-                  </span>
+                  {selectedCurrency !== country.currency.code && (
+                    <span className="text-xs text-[#63636B] dark:text-[#A1A1AA] tabular-nums">
+                      ({formatHome(orderSummary.totalLocal)})
+                    </span>
+                  )}
                 </div>
-                <div className="text-[11px] text-white/60">
-                  {orderSummary.billSuggestion}
-                </div>
-              </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-auto">
-              <button
-                type="button"
-                onClick={copyOrderTextToClipboard}
-                className="px-3.5 py-2 rounded-xl bg-[#0F6251] hover:bg-[#137A65] text-white text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border border-[#5EEAD4]/30"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>{copiedNotification || 'Copiar pedido'}</span>
-              </button>
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setOrderQuantities({})}
-                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/75 hover:text-white text-xs font-medium transition-colors cursor-pointer"
-                title="Limpiar pedido"
+                className="w-10 h-10 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#63636B] dark:text-[#A1A1AA] flex items-center justify-center cursor-pointer"
+                title="Limpiar selección"
+                aria-label="Limpiar selección"
               >
-                Limpiar
+                <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFullOrderWaiterModal(true)}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Mostrar al camarero</span>
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* FULLSCREEN PHOTO LIGHTBOX WITH ZOOM & PAN */}
-      {selectedPhotoIndex !== null && menuData.photos[selectedPhotoIndex] && (
+      {/* Fullscreen Waiter Card: Single Dish */}
+      {singleWaiterDish && (
         <div
-          className="fixed inset-0 z-[110] bg-[#0B1714]/95 backdrop-blur-lg flex flex-col justify-between p-2 sm:p-4 select-none animate-fade-in"
-          onClick={() => {
-            setSelectedPhotoIndex(null);
-            setZoomLevel(1);
-            setPanPosition({ x: 0, y: 0 });
+          className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSingleWaiterDish(null);
           }}
         >
-          {/* Lightbox Top Bar */}
           <div
-            className="flex items-center justify-between gap-2 px-3 py-2 bg-[#11221E]/95 rounded-xl border border-white/15 z-10 shrink-0"
+            className="bg-white dark:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] rounded-3xl max-w-md w-full p-6 sm:p-8 text-center space-y-5 shadow-2xl border border-[#ECECF0] dark:border-[#2B2B33]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="min-w-0 pr-2">
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded bg-[#0F6251] text-[#7BE3C0] font-bold text-[11px] tabular-nums">
-                  {selectedPhotoIndex + 1} / {menuData.photos.length}
-                </span>
-                <span className="text-xs text-white font-semibold truncate">
-                  {menuData.photos[selectedPhotoIndex].caption}
-                </span>
-              </div>
-              <p className="text-[11px] text-white/60 truncate mt-0.5">
-                {menuData.photos[selectedPhotoIndex].authorName || 'Reseña de Google Maps'} · {menuData.photos[selectedPhotoIndex].relativeTime || 'Reciente'}
-              </p>
+            <div className="text-xs font-semibold uppercase tracking-widest text-[#E5484D] dark:text-[#F06469]">
+              Para mostrar al camarero
             </div>
-
-            {/* Zoom Controls */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setHighContrastMode((m) => !m)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1 ${
-                  highContrastMode
-                    ? 'bg-[#0F6251] text-white border border-[#5EEAD4]/40'
-                    : 'bg-white/10 hover:bg-white/20 text-white/80'
-                }`}
-                title="Modo Lupa de Alto Contraste"
-              >
-                <span>{highContrastMode ? 'Lupa ON' : 'Lupa'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomLevel((z) => Math.min(3.5, z + 0.5))}
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-                title="Acercar"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setZoomLevel((z) => Math.max(1, z - 0.5));
-                  if (zoomLevel <= 1.5) setPanPosition({ x: 0, y: 0 });
-                }}
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-                title="Alejar"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setZoomLevel(1);
-                  setPanPosition({ x: 0, y: 0 });
-                }}
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-                title="Restablecer"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedPhotoIndex(null);
-                  setZoomLevel(1);
-                  setPanPosition({ x: 0, y: 0 });
-                }}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-[#C2272D] text-white transition-colors cursor-pointer ml-1 flex items-center justify-center"
-                title="Cerrar visor"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            <div className="text-3xl sm:text-4xl font-display font-bold leading-tight break-words">
+              {singleWaiterDish.nameVi}
             </div>
-          </div>
-
-          {/* Lightbox Center Image with Drag & Zoom */}
-          <div
-            className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden my-2 cursor-grab active:cursor-grabbing"
-            onClick={(e) => e.stopPropagation()}
-            onMouseDown={(e) => {
-              if (zoomLevel > 1) {
-                setIsDragging(true);
-                dragStartRef.current = { x: e.clientX - panPosition.x, y: e.clientY - panPosition.y };
-              }
-            }}
-            onMouseMove={(e) => {
-              if (isDragging && zoomLevel > 1) {
-                setPanPosition({
-                  x: e.clientX - dragStartRef.current.x,
-                  y: e.clientY - dragStartRef.current.y,
-                });
-              }
-            }}
-            onMouseUp={() => setIsDragging(false)}
-            onMouseLeave={() => setIsDragging(false)}
-            onTouchStart={(e) => {
-              if (zoomLevel > 1 && e.touches[0]) {
-                setIsDragging(true);
-                dragStartRef.current = {
-                  x: e.touches[0].clientX - panPosition.x,
-                  y: e.touches[0].clientY - panPosition.y,
-                };
-              }
-            }}
-            onTouchMove={(e) => {
-              if (isDragging && zoomLevel > 1 && e.touches[0]) {
-                setPanPosition({
-                  x: e.touches[0].clientX - dragStartRef.current.x,
-                  y: e.touches[0].clientY - dragStartRef.current.y,
-                });
-              }
-            }}
-            onTouchEnd={() => setIsDragging(false)}
-          >
-            <img
-              src={menuData.photos[selectedPhotoIndex].url}
-              alt={menuData.photos[selectedPhotoIndex].caption}
-              className="max-h-[78dvh] max-w-[92vw] object-contain rounded-lg shadow-2xl transition-transform duration-150 ease-out"
-              style={{
-                transform: `scale(${zoomLevel}) translate(${panPosition.x / zoomLevel}px, ${panPosition.y / zoomLevel}px)`,
-                filter: highContrastMode ? 'contrast(1.45) brightness(1.15) saturate(1.1)' : 'none',
-              }}
-              draggable={false}
-            />
-
-            {/* Left Nav Button */}
-            {menuData.photos.length > 1 && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedPhotoIndex((prev) =>
-                    prev !== null && prev > 0 ? prev - 1 : menuData.photos.length - 1
-                  );
-                  setZoomLevel(1);
-                  setPanPosition({ x: 0, y: 0 });
-                }}
-                className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-[#11221E]/85 hover:bg-[#0F6251] text-white transition-colors cursor-pointer border border-white/20 flex items-center justify-center shadow-xl"
-                aria-label="Foto anterior"
-              >
-                <ChevronLeft className="w-6 h-6" />
-              </button>
-            )}
-
-            {/* Right Nav Button */}
-            {menuData.photos.length > 1 && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedPhotoIndex((prev) =>
-                    prev !== null && prev < menuData.photos.length - 1 ? prev + 1 : 0
-                  );
-                  setZoomLevel(1);
-                  setPanPosition({ x: 0, y: 0 });
-                }}
-                className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-[#11221E]/85 hover:bg-[#0F6251] text-white transition-colors cursor-pointer border border-white/20 flex items-center justify-center shadow-xl"
-                aria-label="Foto siguiente"
-              >
-                <ChevronRight className="w-6 h-6" />
-              </button>
-            )}
-          </div>
-
-          {/* Lightbox Bottom Info Bar */}
-          <div
-            className="px-4 py-2.5 bg-[#11221E]/95 rounded-xl border border-white/15 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-white/80 z-10 shrink-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-3 flex-wrap">
-              <span>
-                Zoom: <strong className="text-[#7BE3C0] tabular-nums">{Math.round(zoomLevel * 100)}%</strong>
-                {zoomLevel > 1 && ' (Arrastra para mover)'}
-              </span>
-              {selectedPhotoIndex !== null && menuData.photos[selectedPhotoIndex]?.extractedDishes && (
-                <span className="text-[#7BE3C0] font-semibold flex items-center gap-1">
-                  <Check className="w-3.5 h-3.5" />
-                  Precios transcritos legibles
-                </span>
-              )}
-              {selectedPhotoIndex !== null && !menuData.photos[selectedPhotoIndex]?.extractedDishes && (
-                <button
-                  type="button"
-                  onClick={() => handleScanPhoto(menuData.photos[selectedPhotoIndex])}
-                  disabled={isScanningPhotoId === menuData.photos[selectedPhotoIndex].id}
-                  className="px-2.5 py-1 rounded-lg bg-[#0F6251] hover:bg-[#137A65] text-white font-semibold text-xs flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
-                >
-                  <Sparkles className={`w-3.5 h-3.5 ${isScanningPhotoId === menuData.photos[selectedPhotoIndex].id ? 'animate-spin' : ''}`} />
-                  <span>{isScanningPhotoId === menuData.photos[selectedPhotoIndex].id ? 'Escaneando...' : 'Escanear precios (OCR)'}</span>
-                </button>
-              )}
+            <div className="text-sm font-medium text-[#63636B] dark:text-[#A1A1AA]">
+              {singleWaiterDish.nameEs}
             </div>
-
-            {selectedPhotoIndex !== null && menuData.photos[selectedPhotoIndex]?.extractedDishes && (
-              <div className="flex items-center gap-1.5 overflow-x-auto max-w-full no-scrollbar">
-                {menuData.photos[selectedPhotoIndex].extractedDishes!.map((dish, dIdx) => (
-                  <button
-                    key={dIdx}
-                    type="button"
-                    onClick={() => setWaiterDish({
-                      id: `lightbox-dish-${dIdx}`,
-                      nameVi: dish.nameVi,
-                      nameEs: dish.nameEs || dish.nameVi,
-                      description: dish.notes || dish.nameEs || dish.nameVi,
-                      priceVnd: dish.priceVnd,
-                      category: 'Platos Principales',
-                    })}
-                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-[#0F6251] text-white border border-white/15 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1"
-                  >
-                    <span>{dish.nameVi}</span>
-                    <span className="font-mono text-[#7BE3C0] font-bold">
-                      {(dish.priceVnd / 1000).toLocaleString('es-ES')}k
-                    </span>
-                  </button>
-                ))}
+            {singleWaiterDish.priceVnd > 0 && (
+              <div className="font-bold text-lg text-[#E5484D] dark:text-[#F06469] tabular-nums">
+                {formatLocal(singleWaiterDish.priceVnd)}
               </div>
             )}
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => speakLocalLanguage(singleWaiterDish.nameVi, country.language.bcp47)}
+                className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4" />
+                <span>Escuchar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSingleWaiterDish(null)}
+                className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#F3F3F5] dark:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-sm font-semibold cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* UPLOAD / PASTE MENU PHOTO MODAL */}
-      {showUploadModal && (
+      {/* Fullscreen Waiter Card: Full Selected Order */}
+      {showFullOrderWaiterModal && (
         <div
-          className="fixed inset-0 z-[120] bg-[#0B1714]/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-fade-overlay"
-          onClick={() => setShowUploadModal(false)}
+          className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowFullOrderWaiterModal(false);
+          }}
         >
           <div
-            className="w-full max-w-md max-h-[88dvh] flex flex-col bg-[#11221E] border border-white/15 rounded-[22px] shadow-2xl overflow-hidden text-white animate-fade-in"
+            className="bg-white dark:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] rounded-3xl max-w-lg w-full max-h-[85dvh] flex flex-col shadow-2xl border border-[#ECECF0] dark:border-[#2B2B33] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="bg-[#11221E] px-5 py-4 flex items-center justify-between gap-3 shrink-0">
-              <h3 className="font-serif font-bold text-base text-white">
-                Analizar foto de carta o recibo
-              </h3>
+            <div className="px-6 py-4 border-b border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-widest text-[#E5484D] dark:text-[#F06469]">
+                Mi pedido ({orderSummary.totalItems})
+              </span>
               <button
                 type="button"
-                onClick={() => setShowUploadModal(false)}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                onClick={() => setShowFullOrderWaiterModal(false)}
+                className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] flex items-center justify-center cursor-pointer"
+                aria-label="Cerrar pedido"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
-              <p className="text-xs text-white/75 leading-relaxed">
-                Sube una foto de la carta o pega el enlace de una foto de Google Maps para extraer los platos y precios automáticamente.
-              </p>
-
-              <div className="p-3.5 bg-[#0D1A17] rounded-xl border border-white/10 space-y-2">
-                <label className="text-[11px] font-semibold text-[#7BE3C0] block">
-                  Opción 1: Subir imagen de galería o cámara
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      const reader = new FileReader();
-                      reader.onload = (ev) => {
-                        const base64 = ev.target?.result as string;
-                        if (base64) {
-                          handleAnalyzeCustomPhoto(base64);
-                        }
-                      };
-                      reader.readAsDataURL(file);
-                    }
-                  }}
-                  className="w-full text-xs text-white/75 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#0F6251] file:text-white hover:file:bg-[#137A65] cursor-pointer"
-                />
-              </div>
-
-              <div className="relative flex py-1 items-center">
-                <div className="flex-grow border-t border-white/10"></div>
-                <span className="shrink mx-2 text-[10px] text-white/45 uppercase font-mono">o también</span>
-                <div className="flex-grow border-t border-white/10"></div>
-              </div>
-
-              <div className="p-3.5 bg-[#0D1A17] rounded-xl border border-white/10 space-y-2">
-                <label className="text-[11px] font-semibold text-[#7BE3C0] block">
-                  Opción 2: Pegar enlace URL de una foto
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    placeholder="https://...foto-menu.jpg"
-                    value={customPhotoInput}
-                    onChange={(e) => setCustomPhotoInput(e.target.value)}
-                    className="flex-1 bg-[#162C27] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#5EEAD4]"
-                  />
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {orderSummary.lines.map((line) => (
+                <div
+                  key={line.id}
+                  className="flex items-start justify-between gap-3 pb-3 border-b border-[#F0F0F4] dark:border-[#25252C] last:border-0"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xl sm:text-2xl font-display font-bold leading-snug">
+                      {line.quantity}× {line.nameLocal}
+                    </div>
+                    <div className="text-xs text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
+                      {line.nameEs}
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleAnalyzeCustomPhoto(customPhotoInput)}
-                    disabled={!customPhotoInput.trim() || isScanningPhotoId === 'custom-upload'}
-                    className="px-3.5 py-2 rounded-xl bg-[#0F6251] hover:bg-[#137A65] text-white font-semibold text-xs cursor-pointer disabled:opacity-50 shrink-0 transition-colors"
+                    onClick={() =>
+                      speakLocalLanguage(`${line.quantity} ${line.nameLocal}`, country.language.bcp47)
+                    }
+                    className="w-10 h-10 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center shrink-0 cursor-pointer"
+                    aria-label={`Pronunciar ${line.nameLocal}`}
                   >
-                    {isScanningPhotoId === 'custom-upload' ? 'Escaneando...' : 'Escanear'}
+                    <Volume2 className="w-4 h-4" />
                   </button>
                 </div>
-              </div>
+              ))}
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-between gap-3">
+              {orderSummary.totalLocal > 0 ? (
+                <div className="font-bold text-base text-[#E5484D] dark:text-[#F06469] tabular-nums">
+                  {formatLocal(orderSummary.totalLocal)}
+                  {orderSummary.hasMissingPrices ? '+' : ''}
+                </div>
+              ) : (
+                <span className="text-xs text-[#63636B] dark:text-[#A1A1AA]">Enseña esta pantalla al personal</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowFullOrderWaiterModal(false)}
+                className="min-h-[42px] px-5 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] text-xs font-semibold cursor-pointer"
+              >
+                Listo
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* "SHOW TO WAITER" LARGE SCREEN MODAL */}
-      {waiterDish && (
+      {/* Lightweight Photo Lightbox */}
+      {lightboxPhoto && (
         <div
-          className="fixed inset-0 z-[120] bg-[#0B1714]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-fade-overlay"
-          onClick={() => setWaiterDish(null)}
+          className="fixed inset-0 z-[120] bg-black/90 flex flex-col items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLightboxPhoto(null);
+          }}
         >
+          <button
+            type="button"
+            onClick={() => setLightboxPhoto(null)}
+            className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+            aria-label="Cerrar foto"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxPhoto.url}
+            alt={lightboxPhoto.caption}
+            className="max-w-full max-h-[78dvh] rounded-2xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
           <div
-            className="bg-[#11221E] w-full max-w-lg max-h-[88dvh] flex flex-col border border-[#7BE3C0]/40 rounded-[22px] shadow-2xl overflow-hidden text-center animate-fade-in"
+            className="mt-4 flex items-center gap-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 flex items-center justify-between border-b border-white/10 shrink-0">
-              <span className="px-2.5 py-1 rounded-lg bg-[#0F6251] text-[#7BE3C0] font-semibold text-xs uppercase tracking-wider">
-                Mostrar al camarero
-              </span>
-              <button
-                type="button"
-                onClick={() => setWaiterDish(null)}
-                className="w-9 h-9 rounded-full text-white/80 hover:text-white bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition-colors"
-                aria-label="Cerrar tarjeta"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-4">
-              <p className="text-xs text-white/65">
-                Enseña esta pantalla al camarero o cocinero del local:
-              </p>
-
-              <div className="p-5 rounded-2xl bg-[#0D1A17] border border-[#5EEAD4]/35 space-y-2">
-                <div className="text-xl sm:text-2xl font-bold text-[#7BE3C0] leading-tight">
-                  LÀM ƠN CHO TÔI:
-                </div>
-                <div className="text-2xl sm:text-3xl font-bold text-white tracking-wide">
-                  {waiterDish.nameVi}
-                </div>
-                <div className="text-sm font-semibold text-white/75 font-mono pt-1 tabular-nums">
-                  {(waiterDish.priceVnd / 1000).toLocaleString('es-ES')}k ₫ ({formatVndToEur(waiterDish.priceVnd)})
-                </div>
-              </div>
-
-              <p className="text-xs text-white/70 italic">
-                En español: "{waiterDish.nameEs}"
-              </p>
-
-              <div className="flex items-center justify-center gap-3 pt-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => speakVietnamese(waiterDish.nameVi)}
-                  className="px-4 py-2.5 rounded-full bg-[#0F6251] hover:bg-[#137A65] text-white font-semibold text-xs flex items-center gap-2 transition-colors cursor-pointer border border-[#5EEAD4]/35"
-                >
-                  <Volume2 className="w-4 h-4" />
-                  <span>Reproducir audio</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateQuantity(waiterDish.id, 1);
-                    setWaiterDish(null);
-                  }}
-                  className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer border border-white/15"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Añadir al pedido</span>
-                </button>
-              </div>
-            </div>
+            <span className="text-xs text-white/75">{lightboxPhoto.caption}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const target = lightboxPhoto;
+                setLightboxPhoto(null);
+                handleScanExistingPhoto(target);
+              }}
+              className="min-h-[38px] px-3.5 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Leer carta de esta foto</span>
+            </button>
           </div>
         </div>
       )}

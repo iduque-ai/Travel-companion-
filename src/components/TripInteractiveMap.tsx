@@ -134,7 +134,7 @@ const GoogleRoutePolyline: React.FC<{
       polylineRef.current = new gWindow.maps.Polyline({
         path: coordinates,
         geodesic: true,
-        strokeColor: '#0F6251',
+        strokeColor: '#E5484D',
         strokeOpacity: 0.9,
         strokeWeight: 3.5,
         icons: [
@@ -142,10 +142,10 @@ const GoogleRoutePolyline: React.FC<{
             icon: {
               path: gWindow.maps.SymbolPath.FORWARD_CLOSED_ARROW,
               scale: 2.2,
-              fillColor: '#5EEAD4',
+              fillColor: '#FFFFFF',
               fillOpacity: 1,
-              strokeWeight: 1,
-              strokeColor: '#11221E',
+              strokeWeight: 1.2,
+              strokeColor: '#E5484D',
             },
             offset: '50%',
             repeat: '100px',
@@ -238,15 +238,15 @@ const GoogleMapMicroControls: React.FC<{
   return (
     <>
       {/* Micro Map / Satellite Toggle (Top-Right) */}
-      <div className="absolute top-2 right-2 z-10 select-none">
-        <div className="bg-[#11221E]/90 backdrop-blur-md rounded-lg p-0.5 border border-white/15 shadow-md flex items-center gap-0.5">
+      <div className="absolute top-2.5 right-2.5 z-10 select-none">
+        <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md rounded-xl p-0.5 border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex items-center gap-0.5">
           <button
             type="button"
             onClick={() => handleSetMapType('roadmap')}
-            className={`px-1.5 py-0.5 rounded text-[10px] font-bold leading-tight transition cursor-pointer ${
+            className={`px-2 py-1 rounded-lg text-[10px] font-semibold leading-tight transition cursor-pointer ${
               mapType === 'roadmap'
-                ? 'bg-[#0F6251] text-white shadow-xs'
-                : 'text-[#CBE4DB]/75 hover:text-white'
+                ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Mapa callejero estándar"
           >
@@ -255,10 +255,10 @@ const GoogleMapMicroControls: React.FC<{
           <button
             type="button"
             onClick={() => handleSetMapType('hybrid')}
-            className={`px-1.5 py-0.5 rounded text-[10px] font-bold leading-tight transition cursor-pointer ${
+            className={`px-2 py-1 rounded-lg text-[10px] font-semibold leading-tight transition cursor-pointer ${
               mapType === 'hybrid'
-                ? 'bg-[#0F6251] text-white shadow-xs'
-                : 'text-[#CBE4DB]/75 hover:text-white'
+                ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Vista satélite"
           >
@@ -268,15 +268,15 @@ const GoogleMapMicroControls: React.FC<{
       </div>
 
       {/* Micro Action Buttons: Pegman, Location, Zoom (Bottom-Right) */}
-      <div className="absolute bottom-3 right-2 z-10 flex flex-col items-center gap-1 select-none">
+      <div className="absolute bottom-3 right-2.5 z-10 flex flex-col items-center gap-1.5 select-none">
         {/* Street View Pegman Button */}
         <button
           type="button"
           onClick={handleToggleStreetView}
-          className={`w-7 h-7 rounded-lg border shadow-xs flex items-center justify-center transition cursor-pointer active:scale-95 ${
+          className={`w-7 h-7 rounded-lg border shadow-sm flex items-center justify-center transition cursor-pointer active:scale-95 ${
             isStreetViewActive
-              ? 'bg-[#0F6251] border-[#5EEAD4] text-white ring-2 ring-[#5EEAD4]/40'
-              : 'bg-[#11221E]/90 hover:bg-[#19332D] border-white/15 text-[#7BE3C0]'
+              ? 'bg-[#E5484D] border-[#E5484D] text-white ring-2 ring-[#E5484D]/30'
+              : 'bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] border-[#ECECF0] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5]'
           }`}
           title={isStreetViewActive ? 'Salir de Street View' : 'Ver vista a pie de calle (Street View)'}
         >
@@ -288,7 +288,7 @@ const GoogleMapMicroControls: React.FC<{
           <button
             type="button"
             onClick={handleRecenter}
-            className="w-7 h-7 rounded-lg bg-[#11221E]/90 hover:bg-[#19332D] border border-white/15 text-[#7BE3C0] shadow-xs flex items-center justify-center transition cursor-pointer active:scale-95"
+            className="w-7 h-7 rounded-lg bg-white/95 dark:bg-[#1A1A1E]/95 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] border border-[#ECECF0] dark:border-[#2B2B33] text-[#E5484D] dark:text-[#F06469] shadow-sm flex items-center justify-center transition cursor-pointer active:scale-95"
             title="Centrar en mi ubicación GPS"
           >
             <Crosshair className="w-3.5 h-3.5" />
@@ -296,11 +296,11 @@ const GoogleMapMicroControls: React.FC<{
         )}
 
         {/* Micro Zoom Controls */}
-        <div className="bg-[#11221E]/90 backdrop-blur-md rounded-lg border border-white/15 shadow-xs flex flex-col overflow-hidden">
+        <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md rounded-lg border border-[#ECECF0] dark:border-[#2B2B33] shadow-sm flex flex-col overflow-hidden">
           <button
             type="button"
             onClick={handleZoomIn}
-            className="w-7 h-7 hover:bg-[#19332D] text-[#CBE4DB] hover:text-white flex items-center justify-center transition cursor-pointer active:scale-95 border-b border-white/10"
+            className="w-7 h-7 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center transition cursor-pointer active:scale-95 border-b border-[#ECECF0] dark:border-[#2B2B33]"
             title="Acercar mapa"
           >
             <Plus className="w-3 h-3" />
@@ -308,7 +308,7 @@ const GoogleMapMicroControls: React.FC<{
           <button
             type="button"
             onClick={handleZoomOut}
-            className="w-7 h-7 hover:bg-[#19332D] text-[#CBE4DB] hover:text-white flex items-center justify-center transition cursor-pointer active:scale-95"
+            className="w-7 h-7 hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center transition cursor-pointer active:scale-95"
             title="Alejar mapa"
           >
             <Minus className="w-3 h-3" />
@@ -402,31 +402,33 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
 
         {/* Inline Bottom Preview Sheet in OSM */}
         {activePlace && (
-          <div className="absolute bottom-2 left-2 right-12 sm:right-auto sm:max-w-xs z-30 animate-fade-in">
-            <div className="bg-[#11221E] border border-white/15 rounded-2xl p-3 shadow-2xl space-y-2 text-xs text-white">
+          <div className="absolute bottom-2.5 left-2.5 right-12 sm:right-auto sm:max-w-xs z-30 animate-fade-in">
+            <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl p-3 shadow-lg space-y-2 text-xs text-[#18181B] dark:text-[#F4F4F5]">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-white/10 text-[#7BE3C0] border border-[#7BE3C0]/25 font-bold uppercase font-mono">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#F3F3F5] dark:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] font-semibold uppercase tracking-wide">
                       {activePlace.category}
                     </span>
                     {activePlace.isInDay && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-[#0F6251]/60 text-[#7BE3C0] font-mono font-bold">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] font-semibold tabular-nums">
                         Parada #{activePlace.dayStopIndex}
                       </span>
                     )}
                   </div>
-                  <h4 className="font-bold text-xs text-white mt-0.5 truncate">
+                  <h4 className="font-display font-bold text-xs text-[#18181B] dark:text-[#F4F4F5] mt-1 truncate">
                     {activePlace.nameEs}
                   </h4>
-                  <span className="text-[10px] text-[#CBE4DB]/80 italic font-serif block truncate">
-                    {activePlace.nameVi}
-                  </span>
+                  {activePlace.nameVi && (
+                    <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] block truncate">
+                      {activePlace.nameVi}
+                    </span>
+                  )}
                 </div>
 
                 <button
                   onClick={() => setActivePlace(null)}
-                  className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 text-[#CBE4DB] hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                  className="w-6 h-6 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#ECECF0] dark:hover:bg-[#2B2B33] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] flex items-center justify-center transition cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -434,7 +436,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
 
               <div className="flex items-center gap-1.5 pt-1">
                 {activePlace.isInDay ? (
-                  <span className="flex-1 py-1.5 px-2 rounded-xl bg-white/10 text-[#CBE4DB] text-[11px] font-semibold text-center">
+                  <span className="flex-1 py-1.5 px-2 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-[11px] font-semibold text-center">
                     ✓ En tu ruta
                   </span>
                 ) : (
@@ -445,7 +447,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
                         setActivePlace(null);
                       }
                     }}
-                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#0F6251] hover:bg-[#147964] text-white font-semibold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer active:scale-95"
+                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#E5484D] hover:bg-[#D1383D] text-white font-semibold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer active:scale-95"
                   >
                     <Plus className="w-3 h-3" />
                     <span>Añadir al Día {dayNumber}</span>
@@ -458,7 +460,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
                       onOpenPoiDetail(activePlace.poi);
                     }
                   }}
-                  className="py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#7BE3C0] border border-white/10 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                  className="py-1.5 px-2.5 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#ECECF0] dark:hover:bg-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5] text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
                 >
                   <span>Ficha</span>
                   <ArrowRight className="w-3 h-3" />
@@ -473,7 +475,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
 
   // Google Maps (Online default)
   return (
-    <div className={`relative w-full overflow-hidden bg-[#11221E] ${className}`}>
+    <div className={`relative w-full overflow-hidden bg-[#F3F3F5] dark:bg-[#1A1A1E] ${className}`}>
       <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker']} language="es">
         <Map
           mapId="DEMO_MAP_ID"
@@ -526,10 +528,10 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
             >
               <div className="cursor-pointer transition-transform hover:scale-115 active:scale-95">
                 <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px] font-mono shadow-md border ${
+                  className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px] tabular-nums shadow-md border-2 ${
                     stop.isVisited
-                      ? 'bg-[#11221E] text-[#7BE3C0] border-[#7BE3C0]/70'
-                      : 'bg-[#0F6251] text-white border-[#5EEAD4] ring-2 ring-[#5EEAD4]/35'
+                      ? 'bg-[#18181B] text-white border-white'
+                      : 'bg-[#E5484D] text-white border-white ring-2 ring-[#E5484D]/35'
                   }`}
                 >
                   {stop.isVisited ? '✓' : stop.index}
@@ -562,7 +564,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
               }}
               title={poi.nameEs}
             >
-              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#11221E]/95 text-[#7BE3C0] border border-[#5EEAD4]/50 shadow-sm hover:scale-115 transition cursor-pointer">
+              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#18181B]/90 text-white border border-white/80 shadow-sm hover:scale-115 transition cursor-pointer">
                 <MapPin className="w-3 h-3" />
               </div>
             </AdvancedMarker>
@@ -572,8 +574,8 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
           {userLocation && (
             <AdvancedMarker position={userLocation}>
               <div className="relative flex items-center justify-center">
-                <div className="w-3.5 h-3.5 rounded-full bg-[#0F6251] border-2 border-white shadow-md" />
-                <div className="absolute w-7 h-7 rounded-full bg-[#5EEAD4]/30 border border-[#5EEAD4]/50 pointer-events-none" />
+                <div className="w-3.5 h-3.5 rounded-full bg-[#E5484D] border-2 border-white shadow-md" />
+                <div className="absolute w-7 h-7 rounded-full bg-[#E5484D]/25 border border-[#E5484D]/45 pointer-events-none" />
               </div>
             </AdvancedMarker>
           )}
@@ -582,51 +584,52 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
 
       {/* Inline Bottom Preview Sheet (Does not block full screen or open large modal automatically) */}
       {activePlace && (
-        <div className="absolute bottom-2 left-2 right-12 sm:right-auto sm:max-w-xs z-20 animate-fade-in">
-          <div className="bg-[#11221E] border border-white/15 rounded-2xl p-3 shadow-2xl space-y-2 text-xs text-white">
+        <div className="absolute bottom-2.5 left-2.5 right-12 sm:right-auto sm:max-w-xs z-20 animate-fade-in">
+          <div className="bg-white/95 dark:bg-[#1A1A1E]/95 backdrop-blur-md border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl p-3 shadow-lg space-y-2 text-xs text-[#18181B] dark:text-[#F4F4F5]">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-white/10 text-[#7BE3C0] border border-[#7BE3C0]/25 font-bold uppercase font-mono">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#F3F3F5] dark:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] font-semibold uppercase tracking-wide">
                     {activePlace.category}
                   </span>
                   {activePlace.rating && (
-                    <span className="text-[10px] text-[#CBE4DB]/80 font-mono">★ {activePlace.rating}</span>
+                    <span className="text-[10px] text-[#63636B] dark:text-[#A1A1AA] font-semibold tabular-nums">★ {activePlace.rating}</span>
                   )}
                   {activePlace.isInDay && (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-[#0F6251]/60 text-[#7BE3C0] font-mono font-bold">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] font-semibold tabular-nums">
                       Parada #{activePlace.dayStopIndex}
                     </span>
                   )}
                 </div>
-                <h4 className="font-bold text-xs text-white mt-0.5 truncate">
+                <h4 className="font-display font-bold text-xs text-[#18181B] dark:text-[#F4F4F5] mt-1 truncate">
                   {activePlace.nameEs}
                 </h4>
-                <span className="text-[10px] text-[#CBE4DB]/80 italic font-serif block truncate">
-                  {activePlace.nameVi}
-                </span>
+                {activePlace.nameVi && (
+                  <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] block truncate">
+                    {activePlace.nameVi}
+                  </span>
+                )}
               </div>
 
               <button
                 onClick={() => setActivePlace(null)}
-                className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 text-[#CBE4DB] hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                className="w-6 h-6 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#ECECF0] dark:hover:bg-[#2B2B33] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] flex items-center justify-center transition cursor-pointer shrink-0"
                 title="Cerrar vista previa"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="flex items-center gap-3 text-[10px] text-[#CBE4DB]/85 pt-1 border-t border-white/10">
-              <span className="font-mono">
-                🎟️{' '}
+            <div className="flex items-center gap-3 text-[11px] text-[#63636B] dark:text-[#A1A1AA] pt-1.5 border-t border-[#F0F0F4] dark:border-[#25252C]">
+              <span className="tabular-nums font-medium">
                 {activePlace.ticketVnd > 0
                   ? formatLocalPrice
                     ? formatLocalPrice(activePlace.ticketVnd)
                     : `${(activePlace.ticketVnd / 1000).toLocaleString('es-ES')}k ₫`
-                  : 'Gratis'}
+                  : 'Entrada gratis'}
               </span>
               {activePlace.openingHours && (
-                <span className="truncate">⏰ {activePlace.openingHours}</span>
+                <span className="truncate">{activePlace.openingHours}</span>
               )}
             </div>
 
@@ -640,7 +643,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
                       setActivePlace(null);
                     }
                   }}
-                  className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-[#C2272D]/30 text-[#CBE4DB] hover:text-white text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer"
+                  className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] text-[#18181B] dark:text-[#F4F4F5] hover:text-[#E5484D] dark:hover:text-[#F06469] text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer"
                 >
                   <span>✓ En ruta (Quitar)</span>
                 </button>
@@ -652,7 +655,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
                       setActivePlace(null);
                     }
                   }}
-                  className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#0F6251] hover:bg-[#147964] text-white font-semibold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer active:scale-95"
+                  className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#E5484D] hover:bg-[#D1383D] text-white font-semibold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer active:scale-95"
                 >
                   <Plus className="w-3 h-3" />
                   <span>Añadir al Día {dayNumber}</span>
@@ -666,7 +669,7 @@ export const TripInteractiveMap: React.FC<TripInteractiveMapProps> = ({
                       onOpenPoiDetail(activePlace.poi);
                     }
                   }}
-                  className="py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#7BE3C0] border border-white/10 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer active:scale-95"
+                  className="py-1.5 px-2.5 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#ECECF0] dark:hover:bg-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5] text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer active:scale-95"
                   title="Abrir ficha completa con recomendaciones, horarios y Grab"
                 >
                   <span>Ficha</span>

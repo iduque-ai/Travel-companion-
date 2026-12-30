@@ -204,7 +204,10 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
         let foundCities: VietnamCityDestination[] = [];
 
         try {
-          const res = await fetch(`/api/cities/search?q=${encodeURIComponent(query)}`, {
+          const params = new URLSearchParams({ q: query });
+          if (selectedCountry?.code) params.set('countryCode', selectedCountry.code);
+          if (selectedCountry?.nameEs) params.set('countryName', selectedCountry.nameEs);
+          const res = await fetch(`/api/cities/search?${params.toString()}`, {
             signal: controller.signal,
           });
           if (res.ok) {
@@ -300,7 +303,7 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-[#11221E]/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="city-modal-title"
@@ -309,13 +312,13 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
       }}
     >
       {/* Modal Container: dvh constrained with reliable mobile inner scroll */}
-      <div className="relative w-full max-w-lg bg-[#F4F6F3] rounded-[24px] shadow-2xl border border-[#D7DFDA] overflow-hidden flex flex-col h-[86dvh] max-h-[660px]">
+      <div className="relative w-full max-w-lg bg-[#FAFAFA] dark:bg-[#111113] rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#ECECF0] dark:border-[#2B2B33] overflow-hidden flex flex-col h-[86dvh] max-h-[660px]">
         {/* Modal Header */}
-        <div className="relative p-4 sm:p-5 bg-[#11221E] text-white shrink-0 space-y-3">
+        <div className="relative p-4 sm:p-5 bg-white dark:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] border-b border-[#ECECF0] dark:border-[#2B2B33] shrink-0 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-[#7BE3C0] shrink-0" />
-              <h3 id="city-modal-title" className="font-serif text-base font-bold text-white tracking-tight">
+              <MapPin className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0" />
+              <h3 id="city-modal-title" className="font-display text-base font-bold tracking-tight">
                 Selecciona tu ciudad
               </h3>
             </div>
@@ -323,7 +326,7 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-full text-[#9BB4AC] hover:text-white hover:bg-white/10 flex items-center justify-center transition cursor-pointer"
+              className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] flex items-center justify-center transition cursor-pointer"
               title="Cerrar"
               aria-label="Cerrar selector de ciudad"
             >
@@ -332,9 +335,9 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
           </div>
 
           {reasonMessage && (
-            <div className="p-2.5 bg-white/[0.08] border border-white/15 rounded-xl text-xs text-[#D9E6E2] flex items-center justify-between gap-2">
+            <div className="p-2.5 bg-[#FFF1F2] dark:bg-[#2A1619] border border-[#FECDD3] dark:border-[#542228] rounded-xl text-xs text-[#9F1239] dark:text-[#FDA4AF] flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
-                <AlertTriangle className="w-4 h-4 text-[#7BE3C0] shrink-0" />
+                <AlertTriangle className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0" />
                 <span className="truncate">Sin señal GPS. Elige tu destino:</span>
               </div>
 
@@ -343,7 +346,7 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
                   type="button"
                   onClick={onRetryGps}
                   disabled={isLocatingGps}
-                  className="px-3 py-1 bg-[#7BE3C0] hover:bg-[#5EEAD4] text-[#11221E] font-semibold text-[11px] rounded-full transition flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1 bg-[#E5484D] hover:bg-[#D1383D] text-white font-semibold text-[11px] rounded-full transition flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   <Crosshair className={`w-3 h-3 ${isLocatingGps ? 'animate-spin' : ''}`} />
                   <span>{isLocatingGps ? 'Buscando...' : 'Mi ubicación'}</span>
@@ -354,7 +357,7 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
 
           {/* Instant Search Bar */}
           <div className="relative">
-            <Search className="w-4 h-4 text-[#8DA8A0] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
@@ -364,13 +367,13 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              className="w-full pl-10 pr-9 py-2.5 bg-white/[0.08] border border-white/15 text-white placeholder:text-[#8DA8A0] rounded-full text-xs sm:text-sm focus:outline-none focus:border-[#7BE3C0] transition"
+              className="w-full pl-10 pr-9 py-2.5 bg-[#F5F5F7] dark:bg-[#232329] border border-transparent focus:border-[#E5484D] dark:focus:border-[#F06469] focus:bg-white dark:focus:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#8E8E98] dark:placeholder:text-[#71717A] rounded-full text-xs sm:text-sm focus:outline-none transition"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9BB4AC] hover:text-white p-0.5 cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F4F4F5] p-0.5 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -393,8 +396,8 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
                   onClick={() => setSelectedRegionFilter(tab.id as any)}
                   className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                     selectedRegionFilter === tab.id
-                      ? 'bg-[#7BE3C0] text-[#11221E]'
-                      : 'bg-white/[0.08] text-[#C7D7D2] hover:bg-white/[0.14] hover:text-white'
+                      ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                      : 'bg-[#F3F3F5] dark:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
                   }`}
                 >
                   {tab.label}
@@ -407,7 +410,7 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
         {/* Scrollable List Container */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-1.5">
           {isSearchingLive && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-[#E8F1EE] text-[#0F6251] rounded-xl text-xs font-medium">
+            <div className="flex items-center gap-2 px-3 py-2 bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] rounded-xl text-xs font-medium">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span>Buscando en el mapa de {selectedCountry?.nameEs || 'Vietnam'}...</span>
             </div>
@@ -423,22 +426,22 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
                 onClick={() => handleCityPicked(city)}
                 className={`w-full min-h-[52px] text-left px-3.5 py-2.5 rounded-2xl border transition flex items-center justify-between gap-3 cursor-pointer ${
                   isSelected
-                    ? 'bg-[#E8F1EE] border-[#0F6251] text-[#11221E]'
-                    : 'bg-white hover:bg-[#FAFBF9] border-[#D7DFDA] text-[#11221E]'
+                    ? 'bg-[#FFF1F2] dark:bg-[#2A1619] border-[#E5484D] dark:border-[#F06469] text-[#18181B] dark:text-[#F4F4F5]'
+                    : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] border-[#ECECF0] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5]'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="text-lg shrink-0">{city.icon}</span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 truncate">
-                      <span className="font-bold text-sm text-[#11221E]">{city.name}</span>
+                      <span className="font-bold text-sm">{city.name}</span>
                       {city.nameEs && city.nameEs !== city.name && (
-                        <span className="text-xs text-[#4E635D] font-normal truncate hidden sm:inline">
+                        <span className="text-xs text-[#63636B] dark:text-[#A1A1AA] font-normal truncate hidden sm:inline">
                           ({city.nameEs})
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] text-[#4E635D] truncate block">
+                    <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] truncate block">
                       {city.region}
                     </span>
                   </div>
@@ -446,12 +449,12 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
 
                 <div className="shrink-0 flex items-center gap-1">
                   {isSelected ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0F6251] text-white text-[11px] font-semibold">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E5484D] text-white text-[11px] font-semibold">
                       <Check className="w-3 h-3" />
                       <span>Activa</span>
                     </span>
                   ) : (
-                    <ChevronRight className="w-4 h-4 text-[#8DA099]" />
+                    <ChevronRight className="w-4 h-4 text-[#A1A1AA]" />
                   )}
                 </div>
               </button>
@@ -467,38 +470,40 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
                 onClick={() => handleCityPicked(liveCity)}
                 className={`w-full min-h-[52px] text-left px-3.5 py-2.5 rounded-2xl border transition flex items-center justify-between gap-3 cursor-pointer ${
                   isSelected
-                    ? 'bg-[#E8F1EE] border-[#0F6251] text-[#11221E]'
-                    : 'bg-white hover:bg-[#E8F1EE]/60 border-[#0F6251]/30 text-[#11221E]'
+                    ? 'bg-[#FFF1F2] dark:bg-[#2A1619] border-[#E5484D] text-[#18181B] dark:text-[#F4F4F5]'
+                    : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] border-[#ECECF0] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5]'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <MapPin className="w-4 h-4 text-[#0F6251] shrink-0" />
+                  <MapPin className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 truncate">
-                      <span className="font-bold text-sm text-[#11221E]">{liveCity.name}</span>
-                      <span className="text-[10px] text-[#0F6251] font-semibold">
+                      <span className="font-bold text-sm">{liveCity.name}</span>
+                      <span className="text-[10px] text-[#E5484D] dark:text-[#F06469] font-semibold">
                         Mapa
                       </span>
                     </div>
-                    <span className="text-[11px] text-[#4E635D] truncate block">
+                    <span className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] truncate block">
                       {liveCity.region}
                     </span>
                   </div>
                 </div>
 
-                <ChevronRight className="w-4 h-4 text-[#8DA099] shrink-0" />
+                <ChevronRight className="w-4 h-4 text-[#A1A1AA] shrink-0" />
               </button>
             );
           })}
 
           {filteredCuratedCities.length === 0 && liveResults.length === 0 && !isSearchingLive && (
             <div className="text-center py-8 px-4 space-y-2">
-              <Compass className="w-8 h-8 text-[#8DA099] mx-auto" />
-              <p className="text-xs font-semibold text-[#11221E]">Sin resultados para "{searchQuery}"</p>
+              <Compass className="w-8 h-8 text-[#A1A1AA] mx-auto" />
+              <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+                Sin resultados para "{searchQuery}"
+              </p>
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="text-xs text-[#0F6251] font-semibold underline cursor-pointer"
+                className="text-xs text-[#E5484D] dark:text-[#F06469] font-semibold underline cursor-pointer"
               >
                 Ver todas las ciudades
               </button>
@@ -507,12 +512,12 @@ export const CitySelectionModal: React.FC<CitySelectionModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 bg-white border-t border-[#D7DFDA] flex items-center justify-between text-xs text-[#4E635D] shrink-0">
+        <div className="px-4 py-3 bg-white dark:bg-[#1A1A1E] border-t border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-between text-xs text-[#63636B] dark:text-[#A1A1AA] shrink-0">
           <span>{filteredCuratedCities.length} destinos disponibles</span>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[36px] px-4 py-1.5 bg-[#F4F6F3] border border-[#D7DFDA] hover:bg-[#E8ECE9] text-[#11221E] font-semibold rounded-full transition cursor-pointer"
+            className="min-h-[36px] px-4 py-1.5 bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] font-semibold rounded-full transition cursor-pointer"
           >
             Cerrar
           </button>

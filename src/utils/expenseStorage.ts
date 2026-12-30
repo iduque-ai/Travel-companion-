@@ -20,12 +20,12 @@ export const EXPENSE_CATEGORIES: {
   shortLabel: string;
   accent: string;
 }[] = [
-  { id: 'food', label: 'Comida y café', shortLabel: 'Comida', accent: '#0E5E4D' },
+  { id: 'food', label: 'Comida y café', shortLabel: 'Comida', accent: '#E5484D' },
   { id: 'transport', label: 'Taxi y transporte', shortLabel: 'Transporte', accent: '#2563EB' },
-  { id: 'shopping', label: 'Mercados y compras', shortLabel: 'Compras', accent: '#C88A22' },
+  { id: 'shopping', label: 'Mercados y compras', shortLabel: 'Compras', accent: '#D97706' },
   { id: 'activity', label: 'Entradas y tours', shortLabel: 'Visitas', accent: '#7C3AED' },
   { id: 'lodging', label: 'Alojamiento', shortLabel: 'Hotel', accent: '#0891B2' },
-  { id: 'other', label: 'Otros', shortLabel: 'Otros', accent: '#5A6E67' },
+  { id: 'other', label: 'Otros', shortLabel: 'Otros', accent: '#63636B' },
 ];
 
 const LEGACY_EXPENSES_KEY = 'vietnam_travel_expenses_v1';

@@ -105,7 +105,7 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#11221E]/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-sm animate-fade-overlay"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -114,20 +114,20 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Fijar tipo de cambio personalizado"
-        className="bg-[#F4F6F3] dark:bg-[#0B1714] border border-[#D7DFDA] dark:border-[#223933] text-[#11221E] dark:text-[#ECF4F1] rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+        className="bg-[#FAFAFA] dark:bg-[#111113] border border-[#ECECF0] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5] rounded-t-3xl sm:rounded-3xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]"
       >
-        <div className="bg-[#11221E] text-white px-5 py-4 flex items-center justify-between shrink-0">
-          <div>
-            <h3 className="font-serif font-bold text-base tracking-tight">
+        <div className="bg-white dark:bg-[#1A1A1E] border-b border-[#ECECF0] dark:border-[#2B2B33] px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h3 className="font-display font-bold text-base tracking-tight text-[#18181B] dark:text-[#F4F4F5]">
               Fijar tasa personalizada
             </h3>
-            <p className="text-[12px] text-[#9BB4AC] mt-0.5">
+            <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
               Ajusta el cambio real de tu cajero o casa de cambio en {selectedCountry.nameEs}
             </p>
           </div>
           <button
             onClick={onClose}
-            className="text-[#9BB4AC] hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
+            className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] flex items-center justify-center transition cursor-pointer shrink-0"
             title="Cerrar"
             aria-label="Cerrar ventana"
           >
@@ -136,12 +136,12 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#10201C] px-3.5 py-2.5 rounded-xl border border-[#D7DFDA] dark:border-[#223933] text-xs">
-            <span className="text-[#4E635D] dark:text-[#9BB2AA] font-medium">Divisa de referencia</span>
+          <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#1A1A1E] px-3.5 py-2.5 rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] text-xs">
+            <span className="text-[#63636B] dark:text-[#A1A1AA] font-medium">Divisa de referencia</span>
             <select
               value={selectedCurrency}
               onChange={(e) => handleCurrencyChange(e.target.value as CurrencyCode)}
-              className="bg-[#F4F6F3] dark:bg-[#162924] text-[#11221E] dark:text-[#ECF4F1] font-semibold px-3 py-1.5 rounded-lg border border-[#D7DFDA] dark:border-[#223933] cursor-pointer focus:outline-none focus:border-[#0F6251]"
+              className="bg-[#F3F3F5] dark:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] font-semibold px-3 py-1.5 rounded-xl border border-[#ECECF0] dark:border-[#2B2B33] cursor-pointer focus:outline-none focus:border-[#E5484D]"
             >
               {CURRENCIES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -151,7 +151,7 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
             </select>
           </div>
 
-          <p className="text-xs text-[#4E635D] dark:text-[#9BB2AA] leading-relaxed">
+          <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
             Introduce cuántos {localCurrency.nameEs} ({localCurrency.code}) recibes por 1 {currInfo.name} ({currInfo.code}):
           </p>
 
@@ -162,24 +162,24 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
               value={customRateInput}
               onChange={(e) => setCustomRateInput(e.target.value.replace(/,/g, '.').replace(/[^\d.]/g, ''))}
               placeholder={`Ej: ${baseRate}`}
-              className="w-full bg-white dark:bg-[#10201C] border border-[#D7DFDA] dark:border-[#223933] rounded-xl px-4 py-3 pr-24 text-xl font-bold font-mono tabular-nums text-[#11221E] dark:text-[#ECF4F1] focus:outline-none focus:border-[#0F6251] text-center"
+              className="w-full bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl px-4 py-3 pr-24 text-xl font-bold tabular-nums text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] text-center"
               autoFocus
             />
-            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-[#0F6251] dark:text-[#5CE1B8]">
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-[#E5484D] dark:text-[#F06469]">
               {localCurrency.symbol} {localCurrency.code}
             </span>
           </div>
 
           <div className="space-y-1.5">
-            <span className="text-xs text-[#4E635D] dark:text-[#9BB2AA] font-medium">Referencias rápidas</span>
+            <span className="text-xs text-[#63636B] dark:text-[#A1A1AA] font-medium">Referencias rápidas</span>
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => setCustomRateInput(cajeroRate)}
-                className={`py-2 px-2 rounded-lg text-xs font-mono font-semibold text-center cursor-pointer transition border ${
+                className={`py-2.5 px-2 rounded-xl text-xs font-semibold text-center cursor-pointer transition border ${
                   isCajeroSelected
-                    ? 'bg-[#11221E] dark:bg-[#0E5E4D] text-white border-[#11221E] dark:border-[#0E5E4D]'
-                    : 'bg-white dark:bg-[#10201C] hover:bg-[#E8F1EE] text-[#11221E] dark:text-[#ECF4F1] border-[#D7DFDA] dark:border-[#223933]'
+                    ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                    : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
                 }`}
               >
                 -2% Cajero
@@ -187,10 +187,10 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
               <button
                 type="button"
                 onClick={() => setCustomRateInput(baseRate)}
-                className={`py-2 px-2 rounded-lg text-xs font-mono font-semibold text-center cursor-pointer transition border ${
+                className={`py-2.5 px-2 rounded-xl text-xs font-semibold text-center cursor-pointer transition border ${
                   isBaseSelected
-                    ? 'bg-[#11221E] dark:bg-[#0E5E4D] text-white border-[#11221E] dark:border-[#0E5E4D]'
-                    : 'bg-white dark:bg-[#10201C] hover:bg-[#E8F1EE] text-[#11221E] dark:text-[#ECF4F1] border-[#D7DFDA] dark:border-[#223933]'
+                    ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                    : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
                 }`}
               >
                 Oficial
@@ -198,10 +198,10 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
               <button
                 type="button"
                 onClick={() => setCustomRateInput(aeropuertoRate)}
-                className={`py-2 px-2 rounded-lg text-xs font-mono font-semibold text-center cursor-pointer transition border ${
+                className={`py-2.5 px-2 rounded-xl text-xs font-semibold text-center cursor-pointer transition border ${
                   isAeropuertoSelected
-                    ? 'bg-[#11221E] dark:bg-[#0E5E4D] text-white border-[#11221E] dark:border-[#0E5E4D]'
-                    : 'bg-white dark:bg-[#10201C] hover:bg-[#E8F1EE] text-[#11221E] dark:text-[#ECF4F1] border-[#D7DFDA] dark:border-[#223933]'
+                    ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                    : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
                 }`}
               >
                 -5% Aeropuerto
@@ -210,11 +210,11 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#10201C] border-t border-[#D7DFDA] dark:border-[#223933] px-5 py-3 flex items-center justify-end gap-2 shrink-0">
+        <div className="bg-white dark:bg-[#1A1A1E] border-t border-[#ECECF0] dark:border-[#2B2B33] px-5 py-3.5 flex items-center justify-end gap-2 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg text-xs font-semibold text-[#4E635D] dark:text-[#9BB2AA] hover:text-[#11221E] hover:bg-[#E8ECE9] transition cursor-pointer"
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] transition cursor-pointer"
           >
             Cancelar
           </button>
@@ -223,7 +223,7 @@ export const CustomRateModal: React.FC<CustomRateModalProps> = ({
             type="button"
             onClick={handleSave}
             disabled={!Number.isFinite(parsedNum) || parsedNum <= 0}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#0F6251] hover:bg-[#0B4D3F] disabled:opacity-40 text-white transition cursor-pointer flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#E5484D] hover:bg-[#D1383D] disabled:opacity-40 text-white transition cursor-pointer flex items-center gap-1.5"
           >
             <Check className="w-3.5 h-3.5 stroke-[2.5]" />
             <span>Guardar tasa</span>

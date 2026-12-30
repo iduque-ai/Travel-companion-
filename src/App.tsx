@@ -20,7 +20,7 @@ import { fetchLiveExchangeRates } from './utils/currencyApi';
 import { useItineraryState } from './utils/useItineraryState';
 import { VIETNAM_SIMULATION_PRESETS } from './utils/geolocation';
 import { getCurrencyInfo } from './utils/currencyUtils';
-import { Wifi, WifiOff } from 'lucide-react';
+import { Wifi, WifiOff, X } from 'lucide-react';
 import { useTheme } from './hooks/useTheme';
 import { BigScreenCardModal, BigScreenPayload } from './components/BigScreenCardModal';
 import { HotelCardModal } from './components/HotelCardModal';
@@ -100,6 +100,12 @@ export default function App() {
   useEffect(() => {
     const handleQuota = () => setIsMapsQuotaExceeded(true);
     const handlePwaOfflineReady = () => {
+      try {
+        if (sessionStorage.getItem('pwa_offline_toast_shown')) return;
+        sessionStorage.setItem('pwa_offline_toast_shown', '1');
+      } catch {
+        // ignore
+      }
       setOfflineToast('App guardada en caché: ya funciona incluso en modo avión.');
       setTimeout(() => setOfflineToast(null), 4000);
     };
@@ -304,10 +310,10 @@ export default function App() {
   }, [selectedCountry.timeZone]);
 
   return (
-    <div className="min-h-[100dvh] bg-[#F6F7F4] dark:bg-[#091411] text-[#10231F] dark:text-[#ECF4F1] flex flex-col font-sans overflow-x-hidden w-full max-w-full selection:bg-[#0E5E4D] selection:text-white transition-colors duration-200">
+    <div className="min-h-[100dvh] bg-[#FAFAFA] dark:bg-[#111113] text-[#18181B] dark:text-[#F4F4F5] flex flex-col font-sans overflow-x-hidden w-full max-w-full selection:bg-[#E5484D] selection:text-white transition-colors duration-200">
       {/* Quota Exceeded Sticky Banner */}
       {isMapsQuotaExceeded && (
-        <div className="bg-[#FDF2F2] border-b border-[#C2272D]/20 text-[#8F1D22] px-4 py-2 text-xs md:text-sm text-center sticky top-0 z-50">
+        <div className="bg-[#FFF1F2] dark:bg-[#2A1619] border-b border-[#FECDD3] dark:border-[#542228] text-[#9F1239] dark:text-[#FCA5A5] px-4 py-2 text-xs md:text-sm text-center sticky top-0 z-50">
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
             <a
@@ -353,16 +359,16 @@ export default function App() {
 
       {/* Contextual Offline Strip (Only rendered when actually offline) */}
       {!isOnline && (
-        <div className="bg-[#E9F3EF] border-b border-[#CBE0D7] text-[#10231F] px-4 py-2 text-xs">
+        <div className="bg-[#FFF1F2] dark:bg-[#241618] border-b border-[#FECDD3] dark:border-[#4B2126] text-[#18181B] dark:text-[#F4F4F5] px-4 py-2 text-xs">
           <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
             <span className="inline-flex items-center gap-2 font-medium">
-              <WifiOff className="w-3.5 h-3.5 text-[#0F6251] shrink-0" />
+              <WifiOff className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] shrink-0" />
               <span>Modo sin conexión activo · Tasas, frases y guías guardadas listas</span>
             </span>
             <button
               type="button"
               onClick={handleToggleOnlineMode}
-              className="text-[#0F6251] font-semibold hover:underline cursor-pointer whitespace-nowrap shrink-0"
+              className="text-[#E5484D] dark:text-[#F06469] font-semibold hover:underline cursor-pointer whitespace-nowrap shrink-0"
             >
               Activar online
             </button>
@@ -383,17 +389,25 @@ export default function App() {
         isOpen={isVoiceSettingsOpen}
         onClose={() => setIsVoiceSettingsOpen(false)}
         isOnline={isOnline}
+        selectedCountry={selectedCountry}
       />
 
       {/* Permissions Modal */}
       <PermissionsModal
         isOpen={isPermissionsModalOpen}
         onClose={() => setIsPermissionsModalOpen(false)}
+        selectedCountry={selectedCountry}
         onSelectSimulationPreset={(presetId) => {
-          const preset = VIETNAM_SIMULATION_PRESETS.find((p) => p.id === presetId);
-          if (preset) {
-            setTargetMapRegionId(preset.regionId);
-            setOfflineToast(`Posición simulada activada: ${preset.name}`);
+          const vnPreset = VIETNAM_SIMULATION_PRESETS.find((p) => p.id === presetId);
+          if (vnPreset) {
+            setTargetMapRegionId(vnPreset.regionId);
+            setOfflineToast(`Posición simulada activada: ${vnPreset.name}`);
+            setTimeout(() => setOfflineToast(null), 3500);
+            return;
+          }
+          const cityPreset = selectedCountry.cities.find((c) => c.id === presetId);
+          if (cityPreset) {
+            setOfflineToast(`Posición simulada activada: ${cityPreset.name}, ${selectedCountry.nameEs}`);
             setTimeout(() => setOfflineToast(null), 3500);
           }
         }}
@@ -410,13 +424,21 @@ export default function App() {
 
       {/* Floating Notification Toast */}
       {offlineToast && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 max-w-sm bg-[#11221E] text-white px-4 py-3 rounded-xl shadow-lg border border-white/10 text-xs flex items-center gap-3 animate-fade-in">
+        <div className="fixed bottom-20 md:bottom-16 right-4 z-50 max-w-sm bg-[#18181B] dark:bg-[#27272E] text-white pl-4 pr-2.5 py-2.5 rounded-2xl shadow-lg border border-white/10 text-xs flex items-center gap-2.5 animate-fade-in">
           {isOnline ? (
-            <Wifi className="w-4 h-4 text-[#5CE1B8] shrink-0" />
+            <Wifi className="w-4 h-4 text-[#F06469] shrink-0" />
           ) : (
-            <WifiOff className="w-4 h-4 text-[#A7BDB6] shrink-0" />
+            <WifiOff className="w-4 h-4 text-[#A1A1AA] shrink-0" />
           )}
           <span className="font-medium leading-snug">{offlineToast}</span>
+          <button
+            type="button"
+            onClick={() => setOfflineToast(null)}
+            className="w-6 h-6 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            aria-label="Cerrar aviso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -436,7 +458,7 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 min-w-0 overflow-x-hidden pb-24 md:pb-12">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 sm:pt-6 min-w-0 overflow-x-hidden pb-8 md:pb-12">
         {activeTab === 'converter' && (
           <CurrencyConverter
             ratesData={ratesData}
@@ -507,53 +529,50 @@ export default function App() {
       <MobileBottomNav activeTab={activeTab} setActiveTab={handleTabChange} />
 
       {/* Quiet Typographic Utility Footer */}
-      <footer
-        className="border-t border-[#DFE5E1] text-[#4C615B] py-4 text-xs"
-        style={{ paddingBottom: 'calc(4.75rem + env(safe-area-inset-bottom, 0px))' }}
-      >
+      <footer className="border-t border-[#ECECF0] dark:border-[#26262E] text-[#63636B] dark:text-[#A1A1AA] pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:py-4 text-xs">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-y-2 gap-x-6">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3.5">
             <button
               type="button"
               onClick={() => setIsCountryModalOpen(true)}
-              className="hover:text-[#0E5E4D] transition-colors cursor-pointer"
+              className="hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
               title="Cambiar país de destino"
             >
               {selectedCountry.flag} {selectedCountry.nameEs}{' '}
-              <strong className="font-mono font-semibold text-[#11221E] tabular-nums ml-1">
+              <strong className="font-semibold text-[#18181B] dark:text-[#F4F4F5] tabular-nums ml-1">
                 {destinationTime || '--:--'}
               </strong>
             </button>
-            <span aria-hidden="true" className="text-[#D7DFDA]">·</span>
+            <span aria-hidden="true" className="text-[#D4D4DC] dark:text-[#3A3A44]">·</span>
             <span>
               España{' '}
-              <strong className="font-mono font-semibold text-[#11221E] tabular-nums ml-1">
+              <strong className="font-semibold text-[#18181B] dark:text-[#F4F4F5] tabular-nums ml-1">
                 {spainTime || '--:--'}
               </strong>
             </span>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3.5">
             <a
               href={`tel:${selectedCountry.emergency.ambulance}`}
-              className="text-[#C2272D] hover:underline font-medium whitespace-nowrap"
+              className="text-[#E5484D] dark:text-[#F06469] hover:underline font-medium whitespace-nowrap"
               title={`Llamar a ambulancia en ${selectedCountry.nameEs} (${selectedCountry.emergency.ambulance})`}
             >
-              Ambulancia <strong className="font-mono tabular-nums ml-0.5">{selectedCountry.emergency.ambulance}</strong>
+              Ambulancia <strong className="tabular-nums ml-0.5">{selectedCountry.emergency.ambulance}</strong>
             </a>
-            <span aria-hidden="true" className="text-[#D7DFDA]">·</span>
+            <span aria-hidden="true" className="text-[#D4D4DC] dark:text-[#3A3A44]">·</span>
             <a
               href={`tel:${selectedCountry.emergency.police}`}
-              className="text-[#11221E] hover:underline font-medium whitespace-nowrap"
+              className="text-[#18181B] dark:text-[#F4F4F5] hover:underline font-medium whitespace-nowrap"
               title={`Llamar a policía en ${selectedCountry.nameEs} (${selectedCountry.emergency.police})`}
             >
-              Policía <strong className="font-mono tabular-nums ml-0.5">{selectedCountry.emergency.police}</strong>
+              Policía <strong className="tabular-nums ml-0.5">{selectedCountry.emergency.police}</strong>
             </a>
-            <span aria-hidden="true" className="text-[#D7DFDA]">·</span>
+            <span aria-hidden="true" className="text-[#D4D4DC] dark:text-[#3A3A44]">·</span>
             <button
               type="button"
               onClick={() => setIsEmergencyModalOpen(true)}
-              className="text-[#C2272D] font-semibold hover:underline cursor-pointer whitespace-nowrap"
+              className="text-[#E5484D] dark:text-[#F06469] font-semibold hover:underline cursor-pointer whitespace-nowrap"
             >
               Embajada SOS
             </button>

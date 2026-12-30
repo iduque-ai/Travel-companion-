@@ -460,3 +460,194 @@ export function matchesCuisineFilter(
       return true;
   }
 }
+
+/**
+ * Normalizes text for accent-insensitive, punctuation-free search matching.
+ */
+export function normalizeSearchText(text: string): string {
+  return (text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const SEARCH_STOP_WORDS = new Set([
+  'de',
+  'del',
+  'la',
+  'el',
+  'los',
+  'las',
+  'en',
+  'con',
+  'para',
+  'por',
+  'un',
+  'una',
+  'y',
+  'o',
+  'comida',
+  'restaurante',
+  'restaurantes',
+  'sitio',
+  'sitios',
+  'lugar',
+  'comer',
+]);
+
+interface SearchSynonymGroup {
+  triggers: string[];
+  matches: string[];
+  cuisineTypes?: CuisineFilterType[];
+  maxPriceTier?: number;
+}
+
+const CULINARY_SYNONYM_GROUPS: SearchSynonymGroup[] = [
+  {
+    triggers: ['vegano', 'vegana', 'veganos', 'veganas', 'vegan', 'plant', 'plantbased', 'vegetal'],
+    matches: ['vegan', 'vegano', 'vegana', 'veganos', 'veganas', 'chay', 'shojin', 'plant based', 'plantbased', 'tofu', 'vegetar', 'sin carne'],
+    cuisineTypes: ['vegetarian'],
+  },
+  {
+    triggers: ['vegetariano', 'vegetariana', 'vegetarianos', 'vegetarianas', 'vegetarian', 'veggie', 'chay'],
+    matches: ['vegetar', 'vegan', 'chay', 'tofu', 'shojin', 'plant based', 'veggie', 'verdura', 'setas', 'nam'],
+    cuisineTypes: ['vegetarian'],
+  },
+  {
+    triggers: ['celiaco', 'celiaca', 'celiac', 'gluten'],
+    matches: ['gluten', 'celiac', 'arroz', 'rice', 'pho', 'bun', 'sin gluten'],
+  },
+  {
+    triggers: ['cafe', 'cafeteria', 'coffee', 'desayuno', 'merienda', 'postre', 'postres', 'dulce', 'matcha', 'te'],
+    matches: ['cafe', 'coffee', 'ca phe', 'matcha', 'bakery', 'postre', 'te', 'tea', 'trung', 'che', 'smoothie', 'pastel'],
+    cuisineTypes: ['cafe'],
+  },
+  {
+    triggers: ['marisco', 'mariscos', 'pescado', 'seafood', 'sushi', 'sashimi'],
+    matches: ['marisco', 'seafood', 'pescado', 'sushi', 'sashimi', 'hai san', 'gamba', 'cangrejo', 'calamar', 'atun', 'salmon', 'cha ca'],
+    cuisineTypes: ['seafood'],
+  },
+  {
+    triggers: ['callejero', 'callejera', 'street', 'barato', 'barata', 'economico', 'economica', 'mochilero'],
+    matches: ['callejero', 'street food', 'banh mi', 'puesto', 'via he', 'economico', 'tapas', 'izakaya'],
+    cuisineTypes: ['street_food'],
+    maxPriceTier: 1,
+  },
+  {
+    triggers: ['occidental', 'pizza', 'burger', 'hamburguesa', 'italiano', 'italiana', 'pasta', 'bistro', 'fusion'],
+    matches: ['pizza', 'burger', 'hamburguesa', 'pasta', 'bistro', 'fusion', 'occidental', 'italo', 'italiano', 'burrata', 'queso'],
+    cuisineTypes: ['western'],
+  },
+];
+
+/**
+ * Scores how directly a restaurant matches a search query:
+ * - 2: Strong match in restaurant name, local name, category, or badge
+ * - 1: Secondary match in description, specialties, tips, or cuisineTypes
+ * - 0: No match
+ */
+export function getRestaurantSearchRelevance(
+  restaurant: RestaurantItem,
+  rawQuery: string
+): number {
+  const normalizedQuery = normalizeSearchText(rawQuery);
+  if (!normalizedQuery) return 1;
+
+  const primaryHaystack = normalizeSearchText(
+    [
+      restaurant.name,
+      restaurant.nameVi,
+      restaurant.category,
+      restaurant.badgeLabel || '',
+    ].join(' ')
+  );
+
+  const fullHaystack = normalizeSearchText(
+    [
+      restaurant.name,
+      restaurant.nameVi,
+      restaurant.city,
+      restaurant.district,
+      restaurant.address || '',
+      restaurant.category,
+      restaurant.mustOrderDish,
+      restaurant.description,
+      restaurant.travelerTips,
+      restaurant.badgeLabel || '',
+      ...(restaurant.specialties || []),
+      ...(restaurant.cuisineTypes || []),
+    ].join(' ')
+  );
+
+  const matchesInText = (haystack: string, includeMetadata: boolean): boolean => {
+    if (haystack.includes(normalizedQuery)) {
+      return true;
+    }
+
+    const rawTokens = normalizedQuery.split(' ').filter((t) => t.length > 0);
+    const meaningfulTokens = rawTokens.filter((t) => !SEARCH_STOP_WORDS.has(t));
+    const tokens = meaningfulTokens.length > 0 ? meaningfulTokens : rawTokens;
+
+    return tokens.every((token) => {
+      if (haystack.includes(token)) {
+        return true;
+      }
+
+      for (const group of CULINARY_SYNONYM_GROUPS) {
+        const triggered = group.triggers.some(
+          (trig) => trig === token || (token.length >= 4 && (trig.startsWith(token) || token.startsWith(trig)))
+        );
+        if (!triggered) continue;
+
+        if (
+          includeMetadata &&
+          group.cuisineTypes &&
+          restaurant.cuisineTypes &&
+          group.cuisineTypes.some((ct) => restaurant.cuisineTypes?.includes(ct))
+        ) {
+          return true;
+        }
+
+        if (
+          includeMetadata &&
+          typeof group.maxPriceTier === 'number' &&
+          restaurant.priceTier <= group.maxPriceTier
+        ) {
+          return true;
+        }
+
+        if (group.matches.some((m) => haystack.includes(m))) {
+          return true;
+        }
+      }
+
+      if (token.length >= 5) {
+        const stem = token.replace(/(es|os|as|o|a|s)$/, '');
+        if (stem.length >= 4 && haystack.includes(stem)) {
+          return true;
+        }
+      }
+
+      return false;
+    });
+  };
+
+  if (matchesInText(primaryHaystack, false)) return 2;
+  if (matchesInText(fullHaystack, true)) return 1;
+  return 0;
+}
+
+/**
+ * Matches a restaurant against a free-text user search query (e.g. "vegano", "sin gluten", "café", "ramen").
+ * Checks all rich fields with accent normalization and Spanish/English/local synonym expansion.
+ */
+export function matchesRestaurantSearchQuery(
+  restaurant: RestaurantItem,
+  rawQuery: string
+): boolean {
+  return getRestaurantSearchRelevance(restaurant, rawQuery) > 0;
+}
+

@@ -1,8 +1,19 @@
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
+import {
+  extractCleanDistrict,
+  isNonRestaurantVenue,
+  normalizeExtractedMenuItems,
+} from './src/utils/restaurantMenuUtils';
+import {
+  CountryEditorialPhotos,
+  isAllowedWikimediaUrl,
+  selectWikimediaSummaryPhoto,
+} from './src/utils/countryPhotoUtils';
 
 dotenv.config();
 
@@ -12,7 +23,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '12mb' }));
 
 // In-memory rate cache with daily freshness check
 interface RatesCache {
@@ -173,6 +184,135 @@ app.get('/api/rates', async (req, res) => {
   });
 });
 
+// In-memory cache for dynamic country editorial photos via Wikipedia REST summaries
+const countryPhotosCache = new Map<string, { timestamp: number; photos: CountryEditorialPhotos }>();
+const COUNTRY_PHOTOS_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function fetchWikimediaTopicPhoto(topic: string): Promise<string | null> {
+  const cleaned = topic.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  if (!cleaned) return null;
+
+  for (const lang of ['es', 'en'] as const) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const url = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+        cleaned.replace(/\s+/g, '_')
+      )}`;
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'TravelCompanionApp/1.0 (https://aistudio.google.com)',
+          Accept: 'application/json',
+        },
+      });
+      clearTimeout(timer);
+      if (!response.ok) continue;
+      const summary = await response.json();
+      const photo = selectWikimediaSummaryPhoto(summary, 1280);
+      if (photo) return photo;
+    } catch {
+      // try next language
+    }
+  }
+  return null;
+}
+
+app.get('/api/country-photos', async (req, res) => {
+  const code = String(req.query.code || '').trim().toUpperCase().slice(0, 12);
+  const country = String(req.query.country || '').trim().slice(0, 80);
+  const capital = String(req.query.capital || '').trim().slice(0, 80);
+  const cities = String(req.query.cities || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 4);
+  const landmarks = String(req.query.landmarks || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const cacheKey = code || country.toLowerCase();
+  if (!cacheKey) {
+    return res.status(400).json({ error: 'Missing country code or name' });
+  }
+
+  const cached = countryPhotosCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < COUNTRY_PHOTOS_TTL_MS) {
+    return res.json({ success: true, cached: true, photos: cached.photos });
+  }
+
+  const toProxyUrl = (raw: string | null) =>
+    raw ? `/api/wikimedia-photo?url=${encodeURIComponent(raw)}` : undefined;
+
+  // Query distinct scenic topics in parallel: capital, secondary city/country, and iconic landmarks
+  const secondCity = cities.find((c) => c.toLowerCase() !== capital.toLowerCase());
+  const topicCandidates = Array.from(
+    new Set(
+      [capital, secondCity, landmarks[0], landmarks[1], cities[0], country].filter(
+        (t): t is string => Boolean(t && t.trim().length > 1)
+      )
+    )
+  ).slice(0, 5);
+
+  const results = await Promise.all(topicCandidates.map((t) => fetchWikimediaTopicPhoto(t)));
+  const uniqueRawPhotos: string[] = [];
+  for (const photoUrl of results) {
+    if (photoUrl && !uniqueRawPhotos.includes(photoUrl)) {
+      uniqueRawPhotos.push(photoUrl);
+    }
+  }
+
+  const photos: CountryEditorialPhotos = {
+    converter: toProxyUrl(uniqueRawPhotos[0] || null),
+    trip: toProxyUrl(uniqueRawPhotos[1] || uniqueRawPhotos[0] || null),
+    tour: toProxyUrl(uniqueRawPhotos[2] || uniqueRawPhotos[1] || uniqueRawPhotos[0] || null),
+  };
+
+  if (photos.converter || photos.trip || photos.tour) {
+    countryPhotosCache.set(cacheKey, { timestamp: Date.now(), photos });
+  }
+
+  return res.json({ success: true, cached: false, photos });
+});
+
+app.get('/api/wikimedia-photo', async (req, res) => {
+  const targetUrl = String(req.query.url || '').trim();
+  if (!isAllowedWikimediaUrl(targetUrl)) {
+    return res.status(400).send('Invalid Wikimedia photo URL');
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const upstream = await fetch(targetUrl, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'TravelCompanionApp/1.0 (https://aistudio.google.com)',
+        Accept: 'image/webp,image/jpeg,image/png,*/*',
+      },
+    });
+    clearTimeout(timer);
+
+    if (!upstream.ok) {
+      return res.status(upstream.status).send('Image unavailable');
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+    if (!contentType.startsWith('image/')) {
+      return res.status(415).send('Unsupported media type');
+    }
+
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(buffer);
+  } catch {
+    return res.status(502).send('Failed to fetch Wikimedia photo');
+  }
+});
+
 // Robust JSON parser that handles codeblocks and extra text from Gemini
 function parseJsonSafely(raw: string): any {
   let cleaned = raw.trim();
@@ -187,10 +327,28 @@ function parseJsonSafely(raw: string): any {
   return JSON.parse(cleaned);
 }
 
+// Extract text cleanly from Interactions API response (supports output_text and outputs[])
+function extractInteractionText(interaction: any): string {
+  if (!interaction) return '';
+  if (typeof interaction.output_text === 'string' && interaction.output_text.trim()) {
+    return interaction.output_text.trim();
+  }
+  if (Array.isArray(interaction.outputs)) {
+    const joined = interaction.outputs
+      .filter((o: any) => o && (o.type === 'text' || typeof o.text === 'string'))
+      .map((o: any) => o.text || '')
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+  return '';
+}
+
 // Multi-model Gemini caller using Interactions API with candidate fallbacks and strict timeout
 async function callGeminiJsonWithFallback(
   prompt: string,
-  timeoutMs: number = 8000,
+  timeoutMs: number = 9000,
   models: string[] = ['gemini-helium', 'gemini-3.5-flash-lite']
 ): Promise<any> {
   const ai = getAI();
@@ -216,7 +374,7 @@ async function callGeminiJsonWithFallback(
       );
 
       const interaction: any = await Promise.race([generatePromise, timeoutPromise]);
-      const rawText = interaction?.output_text;
+      const rawText = extractInteractionText(interaction);
 
       if (rawText) {
         return parseJsonSafely(rawText);
@@ -473,18 +631,31 @@ function getVietnameseTravelTip(text: string, viText: string): string {
   return 'Muestra esta pantalla al dependiente o pulsa el altavoz para que escuche la pronunciación nativa.';
 }
 
-// High-speed public translation engine
+// Normalize ISO language code for Google Translate GTX endpoint
+function normalizeGtxLangCode(raw: string, fallback: string): string {
+  const cleaned = String(raw || '').trim().replace('_', '-');
+  if (!cleaned || cleaned === 'auto') return fallback;
+  if (/^zh-(cn|tw|hk)$/i.test(cleaned)) {
+    const [base, region] = cleaned.split('-');
+    return `${base.toLowerCase()}-${region.toUpperCase()}`;
+  }
+  const primary = cleaned.split('-')[0].toLowerCase();
+  if (/^[a-z]{2,3}$/.test(primary)) return primary;
+  return fallback;
+}
+
+// High-speed public translation engine supporting any ISO language pair
 async function translateWithGoogleGtx(
   text: string,
   sourceLang: string = 'auto',
-  targetLang: string = 'vi'
+  targetLang: string = 'en'
 ): Promise<string | null> {
   try {
-    const sl = sourceLang === 'es' ? 'es' : sourceLang === 'vi' ? 'vi' : 'auto';
-    const tl = targetLang === 'es' ? 'es' : targetLang === 'vi' ? 'vi' : 'en';
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(text)}`;
+    const sl = normalizeGtxLangCode(sourceLang, 'auto');
+    const tl = normalizeGtxLangCode(targetLang, 'en');
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timeoutId);
     if (!res.ok) return null;
@@ -661,7 +832,7 @@ Respond with a strictly valid JSON object with these keys:
   "category": "comida | compras | transporte | cortesía | salud | general"
 }`;
 
-      const parsed = await callGeminiJsonWithFallback(prompt, 3200, ['gemini-helium', 'gemini-3.5-flash-lite']);
+      const parsed = await callGeminiJsonWithFallback(prompt, 8500, ['gemini-helium', 'gemini-3.5-flash-lite']);
       if (parsed) {
         if (!parsed.translatedText) {
           parsed.translatedText = isLocalToTraveler ? parsed.vietnamese : (parsed.vietnamese || text);
@@ -678,7 +849,7 @@ Respond with a strictly valid JSON object with these keys:
   }
 
   // 2. High-speed translation engine for any language pair
-  const gtxTranslated = await translateWithGoogleGtx(text, cleanSource, cleanTarget);
+  const gtxTranslated = await translateWithGoogleGtx(text, sourceLang, targetLang);
   if (gtxTranslated && gtxTranslated.trim()) {
     const cleanTranslated = gtxTranslated.trim();
     if (isLocalToTraveler) {
@@ -783,13 +954,19 @@ Respond with a strictly valid JSON object with these keys:
 
 // Endpoint to validate if an input is a genuine culinary ingredient or dietary restriction
 app.post('/api/validate-ingredient', async (req, res) => {
-  const { ingredient } = req.body;
+  const {
+    ingredient,
+    targetLanguageName = 'Vietnamita',
+    countryName = 'Vietnam',
+  } = req.body || {};
   if (!ingredient || typeof ingredient !== 'string' || ingredient.trim().length < 2) {
     return res.json({ valid: false, error: 'Por favor introduce un nombre de ingrediente válido (mínimo 2 letras).' });
   }
 
   const clean = ingredient.trim();
   const lower = clean.toLowerCase();
+  const cleanTargetLang = String(targetLanguageName || 'Vietnamita').trim();
+  const cleanCountry = String(countryName || 'Vietnam').trim();
 
   // 1. Check known dummy / nonsense words
   const banned = ['test', 'prueba', 'testing', 'asdf', 'xxx', 'abc', '123', 'foo', 'bar', 'temp', 'null', 'undefined', 'qwerty', 'cosa', 'algo', 'nada', 'hola'];
@@ -802,7 +979,7 @@ app.post('/api/validate-ingredient', async (req, res) => {
 
   if (process.env.GEMINI_API_KEY) {
     try {
-      const prompt = `You are a culinary expert and food safety auditor.
+      const prompt = `You are a culinary expert and food safety auditor for travelers in ${cleanCountry}.
 Evaluate if the following user input refers to an actual, recognizable food ingredient, spice, herb, fruit, vegetable, meat, seafood, dairy, grain, beverage, or dietary restriction/allergen suitable for a restaurant allergy card.
 User input: "${clean}"
 
@@ -810,13 +987,13 @@ Respond strictly with a valid JSON object:
 {
   "isValidFood": true or false,
   "canonicalEs": "Proper Title Case name in Spanish (e.g. Apio, Kiwi, Mostaza)",
-  "translationVi": "Authentic Vietnamese name for restaurant cooks (e.g. CẦN TÂY, QUẢ KIWI, MÙ TẠT)",
-  "forbiddenVi": ["List of 1-3 Vietnamese ingredient terms to avoid, e.g. Cần tây tươi, Bột cần tây"],
+  "translationVi": "Authentic ${cleanTargetLang} name for restaurant cooks in ${cleanCountry} (using native script)",
+  "forbiddenVi": ["List of 1-3 ${cleanTargetLang} ingredient terms to avoid"],
   "emoji": "Single most appropriate food emoji (e.g. 🥬, 🥝, 🧂, 🥩, 🦐, 🌾, 🥛)",
   "reasonIfInvalid": "Short 1-sentence explanation in Spanish if it is not an edible food or culinary ingredient (e.g. 'coche' no es un alimento comestible)."
 }`;
 
-      const parsed = await callGeminiJsonWithFallback(prompt, 3000, ['gemini-helium', 'gemini-3.5-flash-lite']);
+      const parsed = await callGeminiJsonWithFallback(prompt, 7000, ['gemini-helium', 'gemini-3.5-flash-lite']);
       if (parsed && typeof parsed.isValidFood === 'boolean') {
         if (!parsed.isValidFood) {
           return res.json({
@@ -847,10 +1024,21 @@ Respond strictly with a valid JSON object:
   });
 });
 
-// Dietary allergy / special request card generator with zero-downtime fallback
+// Dietary allergy / special request card generator with multi-country support & zero-downtime fallback
 app.post('/api/allergy-card', async (req, res) => {
-  const { condition, dietaryRestrictions, conditions } = req.body;
-  
+  const {
+    condition,
+    dietaryRestrictions,
+    conditions,
+    countryName = 'Vietnam',
+    targetLanguageName = 'Vietnamita',
+    targetLangCode = 'vi',
+    emergencyAmbulance = '115',
+    severity = 'severe',
+    crossContamination = true,
+    carriesEpiPen = false,
+  } = req.body || {};
+
   let conditionList: string[] = [];
   if (Array.isArray(conditions) && conditions.length > 0) {
     conditionList = conditions.map((c: any) => String(c).trim()).filter(Boolean);
@@ -862,34 +1050,90 @@ app.post('/api/allergy-card', async (req, res) => {
     return res.status(400).json({ error: 'At least one condition is required' });
   }
 
-  const prompt = `Create a clear, polite, and unmistakable dietary/allergy medical card in Vietnamese for a tourist to show to street food vendors and restaurant staff in Vietnam.
-The traveler has the following specific allergies/dietary restrictions: ${conditionList.map(c => `"${c}"`).join(', ')}.
-Generate a single, unified, high-priority warning card that addresses ALL these restrictions together so a Vietnamese cook can prepare a safe meal.
+  const cleanCountry = String(countryName || 'Vietnam').trim();
+  const cleanLangName = String(targetLanguageName || 'Vietnamita').trim();
+  const cleanLangCode = String(targetLangCode || 'vi').trim();
+  const cleanAmbulance = String(emergencyAmbulance || '112').trim();
+  const cleanSeverity: 'severe' | 'intolerance' | 'diet' =
+    severity === 'intolerance' || severity === 'diet' ? severity : 'severe';
+  const strictCross = Boolean(crossContamination);
+  const hasEpiPen = Boolean(carriesEpiPen);
+  const isVietnam = cleanCountry.toLowerCase().includes('vietnam') || cleanLangCode.toLowerCase().startsWith('vi');
+
+  const severityInstruction =
+    cleanSeverity === 'severe'
+      ? `Tone: URGENT MEDICAL LIFE-THREATENING ALLERGY (anaphylaxis risk). ${hasEpiPen ? 'Explicitly mention the traveler carries an adrenaline auto-injector (EpiPen).' : ''}`
+      : cleanSeverity === 'intolerance'
+      ? 'Tone: CLEAR MEDICAL INTOLERANCE / CELIAC NOTICE (strictly avoid ingredients and hidden sauces, firm and polite without exaggerating anaphylaxis).'
+      : 'Tone: POLITE, RESPECTFUL DIETARY REQUEST (e.g. vegetarian, vegan, Halal, or personal preference — warm and appreciative).';
+
+  const crossInstruction = strictCross
+    ? 'Explicitly request NOT to reuse frying oil, pans, or utensils that touched these ingredients, and check broths/sauces.'
+    : 'Focus on excluding these ingredients and sauces containing them.';
+
+  const prompt = `Create a clear, polite, and unmistakable dietary/allergy card in ${cleanLangName} (${cleanLangCode}) for a Spanish-speaking traveler to show to restaurant staff and cooks in ${cleanCountry}.
+The traveler's restrictions: ${conditionList.map(c => `"${c}"`).join(', ')}.
+${severityInstruction}
+${crossInstruction}
 
 Generate a strictly valid JSON with:
 {
-  "title": "Title in Spanish (e.g. Ficha Médica Combinada: Cacahuetes y Marisco)",
-  "vietnameseLarge": "Clear, large-print, authoritative Vietnamese warning statement that any Vietnamese street food cook will immediately understand (e.g. 'XIN CHÚ Ý: Tôi bị dị ứng nguy hiểm tính mạng với...'). Must include all listed restrictions in Vietnamese.",
-  "phonetic": "Phonetic reading guide for the Spanish/English speaker",
-  "allowedFoods": ["List of safe foods or items, e.g. Cơm trắng (Arroz blanco), Trứng chiên (Huevo)..."],
-  "forbiddenIngredients": ["Vietnamese names of ingredients that must NOT be used, e.g. đậu phộng, dầu lạc, nước mắm, tôm, bột ngọt"],
-  "emergencyNote": "Emergency instruction in Vietnamese in case of allergic reaction (call 115)"
+  "title": "Short title in Spanish (e.g. Aviso: ${conditionList.slice(0, 3).join(' + ')})",
+  "vietnameseLarge": "Clear, large-print, natural statement strictly in ${cleanLangName} native script (with short bullet list of all forbidden items, following the requested tone and cross-contamination rules).",
+  "phonetic": "Easy phonetic pronunciation guide in Latin letters for a Spanish speaker to say a 1-sentence summary aloud",
+  "allowedFoods": ["List of 3-4 typically safe local dishes in ${cleanCountry} with Spanish explanation in parentheses"],
+  "forbiddenIngredients": ["Names in ${cleanLangName} (with short Spanish gloss in parentheses) of ingredients that must NOT be used"],
+  "hiddenTraps": ["2-3 specific local culinary traps in ${cleanCountry} written in Spanish where these ingredients commonly hide (e.g. local broths, sauces, condiments)"],
+  "emergencyNote": "${cleanSeverity === 'diet' ? `Polite thank-you and kitchen check note in ${cleanLangName}` : `Emergency/medical instruction in ${cleanLangName} mentioning local emergency ambulance number ${cleanAmbulance}${hasEpiPen ? ' and EpiPen' : ''}`}",
+  "waiterQuestionLocal": "Short polite question strictly in ${cleanLangName} asking 'Is this dish safe for me to eat?'",
+  "waiterYesLocal": "Very short 'YES, safe' button text in ${cleanLangName}",
+  "waiterNoLocal": "Very short 'NO, contains allergen' button text in ${cleanLangName}"
 }`;
 
   if (process.env.GEMINI_API_KEY) {
     try {
-      const card = await callGeminiJsonWithFallback(prompt);
+      const card = await callGeminiJsonWithFallback(prompt, 9500, ['gemini-helium', 'gemini-3.5-flash-lite']);
       if (card && card.vietnameseLarge) {
-        return res.json({ success: true, card, conditions: conditionList });
+        return res.json({ success: true, card, conditions: conditionList, source: 'gemini_ai' });
       }
-    } catch (error: any) {
-      console.warn('Allergy card AI model 503 / high demand spike, deploying verified multi-condition fallback card.');
+    } catch {
+      console.warn('Allergy card AI model busy, deploying fallback card.');
     }
   }
 
-  // Guaranteed fallback ensures traveler safety even during model 503 spikes or offline network
-  const fallbackCard = getPresetOrFallbackAllergyCard(conditionList);
-  return res.json({ success: true, card: fallbackCard, conditions: conditionList, fallback: true });
+  if (isVietnam) {
+    const fallbackCard = getPresetOrFallbackAllergyCard(conditionList);
+    return res.json({ success: true, card: fallbackCard, conditions: conditionList, fallback: true });
+  }
+
+  // Multi-country GTX translation fallback when Gemini is unavailable
+  const headerEn =
+    cleanSeverity === 'severe'
+      ? 'MEDICAL FOOD ALLERGY WARNING!'
+      : cleanSeverity === 'intolerance'
+      ? 'FOOD INTOLERANCE NOTICE'
+      : 'DIETARY REQUEST';
+  const englishTemplate = `${headerEn}\nI CANNOT eat:\n${conditionList.map((c) => `- ${c}`).join('\n')}\n\n${strictCross ? 'Please do NOT include these ingredients, do not reuse oil or utensils used to cook them, and do not use stocks containing them.' : 'Please do NOT include these ingredients or sauces containing them.'} Thank you very much!`;
+  const translatedCard = await translateWithGoogleGtx(englishTemplate, 'en', cleanLangCode);
+  const emergencyEn =
+    cleanSeverity === 'diet'
+      ? 'Thank you very much for preparing my meal carefully.'
+      : `If I have an allergic reaction or trouble breathing, please call emergency services (${cleanAmbulance}) immediately.${hasEpiPen ? ' I carry an EpiPen.' : ''}`;
+  const translatedEmergency = await translateWithGoogleGtx(emergencyEn, 'en', cleanLangCode);
+
+  return res.json({
+    success: true,
+    fallback: true,
+    conditions: conditionList,
+    card: {
+      title: `Aviso: ${conditionList.slice(0, 3).join(' + ')}`,
+      vietnameseLarge: translatedCard || englishTemplate,
+      phonetic: '',
+      allowedFoods: ['Arroz blanco / comida simple sin salsas', 'Verduras hervidas o a la plancha sin aderezos', 'Fruta fresca'],
+      forbiddenIngredients: conditionList,
+      emergencyNote: translatedEmergency || emergencyEn,
+    },
+  });
 });
 
 // Curated offline fallbacks for popular Vietnam landmarks
@@ -1606,7 +1850,7 @@ app.post('/api/free-tour', async (req, res) => {
     countryName = 'Vietnam',
     localLanguage = 'vietnamita',
     currencySymbol = '₫',
-    guideName = 'Nguyễn',
+    guideName,
   } = req.body || {};
 
   if (!placeName || typeof placeName !== 'string') {
@@ -1617,9 +1861,9 @@ app.post('/api/free-tour', async (req, res) => {
   const cleanCountry = String(countryName || 'Vietnam').trim();
   const cleanCity = (cityName || cleanCountry).trim();
   const cleanLang = String(localLanguage || 'el idioma local').trim();
-  const cleanGuide = String(guideName || 'Guía local').trim();
-  const cleanCurrency = String(currencySymbol || '').trim();
   const isVietnam = cleanCountry.toLowerCase().includes('vietnam');
+  const cleanGuide = String(guideName || (isVietnam ? 'Nguyễn' : 'Guía local')).trim();
+  const cleanCurrency = String(currencySymbol || '').trim();
 
   // Immediate check for common test / gibberish words
   const INVALID_TEST_WORDS = ['test', 'prueba', 'asdf', '123', 'xxx', 'foo', 'bar', 'temp', 'hola', 'abc', 'qwerty', 'testing', 'monumento', 'nada', 'none'];
@@ -1807,7 +2051,7 @@ app.post('/api/tour-guide-chat', async (req, res) => {
     placeName,
     cityName,
     countryName = 'Vietnam',
-    guideName = 'Nguyễn',
+    guideName,
     question,
     chatHistory = [],
   } = req.body || {};
@@ -1817,7 +2061,8 @@ app.post('/api/tour-guide-chat', async (req, res) => {
   }
 
   const cleanCountry = String(countryName || 'Vietnam').trim();
-  const cleanGuide = String(guideName || 'Guía local').trim();
+  const isVietnam = cleanCountry.toLowerCase().includes('vietnam');
+  const cleanGuide = String(guideName || (isVietnam ? 'Nguyễn' : 'Guía local')).trim();
 
   const prompt = `Eres "${cleanGuide}", un guía turístico local de ${cleanCountry} profesional, entusiasta, ameno y muy respetuoso.
 Estás acompañando personalmente al viajero en el lugar: "${placeName || cleanCountry}" (${cityName || cleanCountry}, ${cleanCountry}).
@@ -1830,30 +2075,34 @@ Responde como el guía en español natural y cálido (máximo 120-150 palabras).
 Sé conciso, ameno y añade un detalle histórico, visual o de etiqueta que el viajero pueda comprobar mirando ahora mismo a su alrededor.`;
 
   if (process.env.GEMINI_API_KEY) {
-    try {
-      const ai = getAI();
-      const contentPromise = ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        store: false,
-        generation_config: {
-          thinking_level: 'low',
-        },
-      });
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Timeout chat model')), 7000)
-      );
-      const interaction: any = await Promise.race([contentPromise, timeoutPromise]);
-
-      if (interaction && interaction.output_text) {
-        return res.json({
-          success: true,
-          reply: interaction.output_text.trim(),
-          guideName: `${cleanGuide} (Tu guía local)`,
+    const ai = getAI();
+    for (const model of ['gemini-helium', 'gemini-3.5-flash-lite']) {
+      try {
+        const contentPromise = ai.interactions.create({
+          model,
+          input: prompt,
+          store: false,
+          generation_config: {
+            thinking_level: 'low',
+          },
         });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`Timeout chat model ${model}`)), 11000)
+        );
+        const interaction: any = await Promise.race([contentPromise, timeoutPromise]);
+        const replyText = extractInteractionText(interaction);
+
+        if (replyText) {
+          return res.json({
+            success: true,
+            reply: replyText,
+            guideName: `${cleanGuide} (Tu guía local)`,
+            source: 'gemini_ai',
+          });
+        }
+      } catch (err: any) {
+        console.warn(`Gemini chat model ${model} error or timeout:`, err?.message);
       }
-    } catch (err: any) {
-      console.warn('Gemini chat model error or timeout:', err?.message);
     }
   }
 
@@ -1866,10 +2115,12 @@ Sé conciso, ameno y añade un detalle histórico, visual o de etiqueta que el v
   });
 });
 
-// Cache for live Google Places restaurant queries (20 minutes TTL)
+// Cache for live restaurant search queries (20 minutes TTL)
 interface RestaurantSearchCacheItem {
   timestamp: number;
   data: any[];
+  sources?: Array<{ title?: string; url: string }>;
+  source?: string;
 }
 const restaurantSearchCache = new Map<string, RestaurantSearchCacheItem>();
 
@@ -1904,8 +2155,7 @@ function mapGooglePlaceToItem(
   const address = place.formattedAddress || place.formatted_address || '';
   const lat = place.location?.latitude ?? place.geometry?.location?.lat ?? 0;
   const lng = place.location?.longitude ?? place.geometry?.location?.lng ?? 0;
-  const addressParts = address.split(',').map((s: string) => s.trim()).filter(Boolean);
-  const district = addressParts.length >= 2 ? addressParts[1] : (defaultCity || countryName);
+  const district = extractCleanDistrict(address, defaultCity, countryName);
 
   const priceTier = parseNewPriceTier(place.priceLevel ?? place.price_level);
   // Estimate average meal price in USD equivalent then convert to local currency or VND
@@ -1918,6 +2168,7 @@ function mapGooglePlaceToItem(
 
   const nameLower = placeName.toLowerCase();
   const types: string[] = Array.isArray(place.types) ? place.types : [];
+  const primaryTypeLabel: string = place.primaryTypeDisplayName?.text || '';
 
   let category = 'Restaurante Tradicional';
   if (
@@ -1950,23 +2201,30 @@ function mapGooglePlaceToItem(
     category = 'Bistró / Fusión';
   }
 
-  let mustOrderDish = place.editorialSummary?.text || '';
+  let mustOrderDish = place.editorialSummary?.text || primaryTypeLabel || '';
   if (!mustOrderDish) {
-    if (nameLower.includes('ramen')) mustOrderDish = 'Ramen artesanal de caldo lento con chashu y huevo marinado';
-    else if (nameLower.includes('sushi') || nameLower.includes('omakase')) mustOrderDish = 'Selección de nigiri de temporada del chef';
-    else if (nameLower.includes('izakaya') || nameLower.includes('yakitori')) mustOrderDish = 'Brochetas yakitori a la brasa y platos para compartir';
-    else if (nameLower.includes('pad thai') || nameLower.includes('thai')) mustOrderDish = 'Pad Thai al wok y curry aromático de la casa';
-    else if (nameLower.includes('trattoria') || nameLower.includes('osteria') || nameLower.includes('pasta')) mustOrderDish = 'Pasta fresca artesanal y entrante regional';
-    else if (nameLower.includes('pizza')) mustOrderDish = 'Pizza artesanal de fermentación lenta al horno';
-    else if (nameLower.includes('taco') || nameLower.includes('taquer')) mustOrderDish = 'Tacos al pastor y especialidades de la casa con salsa fresca';
-    else if (nameLower.includes('bbq') || nameLower.includes('grill') || nameLower.includes('kebab')) mustOrderDish = 'Carnes a la brasa con guarniciones tradicionales';
-    else if (category === 'Café de Especialidad') mustOrderDish = `Café de especialidad y repostería local de ${defaultCity || countryName}`;
-    else mustOrderDish = `Especialidad tradicional de ${defaultCity || countryName}`;
+    if (nameLower.includes('ramen')) mustOrderDish = 'Ramen artesanal de caldo lento';
+    else if (nameLower.includes('sushi') || nameLower.includes('omakase')) mustOrderDish = 'Selección de sushi y nigiris de temporada';
+    else if (nameLower.includes('gyoza')) mustOrderDish = 'Gyozas artesanales de la casa';
+    else if (nameLower.includes('izakaya') || nameLower.includes('yakitori')) mustOrderDish = 'Brochetas yakitori y platos para compartir';
+    else if (nameLower.includes('pad thai') || nameLower.includes('thai')) mustOrderDish = 'Pad Thai al wok y curry aromático';
+    else if (nameLower.includes('trattoria') || nameLower.includes('osteria') || nameLower.includes('pasta')) mustOrderDish = 'Pasta fresca artesanal y cocina regional';
+    else if (nameLower.includes('pizza')) mustOrderDish = 'Pizza artesanal al horno';
+    else if (nameLower.includes('taco') || nameLower.includes('taquer')) mustOrderDish = 'Tacos tradicionales y salsas frescas';
+    else if (nameLower.includes('bbq') || nameLower.includes('grill') || nameLower.includes('wagyu')) mustOrderDish = 'Carnes a la brasa y cortes locales';
+    else if (category === 'Café de Especialidad') mustOrderDish = `Café de especialidad y repostería`;
+    else mustOrderDish = `Cocina local en ${district}`;
   }
 
   const rating = Number((place.rating || 4.6).toFixed(1));
   const reviewsCount = place.userRatingCount ?? place.user_ratings_total ?? 80;
   const weekdayDesc = place.regularOpeningHours?.weekdayDescriptions?.[0];
+  const isOpenNow =
+    typeof place.currentOpeningHours?.openNow === 'boolean'
+      ? place.currentOpeningHours.openNow
+      : typeof place.regularOpeningHours?.openNow === 'boolean'
+      ? place.regularOpeningHours.openNow
+      : undefined;
 
   return {
     id: `gplace-${placeId}`,
@@ -1984,16 +2242,14 @@ function mapGooglePlaceToItem(
     avgPriceLocal,
     currencyCode: currencyCode.toUpperCase(),
     category,
-    specialties: [mustOrderDish, `Cocina local de ${countryName}`],
+    specialties: primaryTypeLabel ? [primaryTypeLabel] : [mustOrderDish],
     mustOrderDish,
     description: place.editorialSummary?.text || '',
-    travelerTips:
-      category === 'Café de Especialidad'
-        ? 'Ideal para hacer una pausa tranquila y probar las variedades locales.'
-        : category === 'Street Food / Puesto Callejero'
-        ? 'Servicio ágil y ambiente auténtico; lleva algo de efectivo por si acaso.'
-        : `Recomendado llegar unos minutos antes de la hora punta en ${defaultCity || countryName}.`,
-    openingHours: weekdayDesc ? weekdayDesc.replace(/^[^:]+:\s*/, '') : (category === 'Café de Especialidad' ? '08:00 - 21:00' : '11:30 - 22:00'),
+    travelerTips: '',
+    openingHours: weekdayDesc ? weekdayDesc.replace(/^[^:]+:\s*/, '') : '',
+    isOpenNow,
+    websiteUri: place.websiteUri || undefined,
+    primaryTypeLabel: primaryTypeLabel || undefined,
     hasAirConditioning: true,
     grabFoodDelivery: false,
     isCashOnly: false,
@@ -2059,19 +2315,26 @@ app.get('/api/location/detect', async (req, res) => {
   }
 });
 
-// Live Geocoding City Search across Vietnam (OpenStreetMap Nominatim)
+// Live Geocoding City Search across any country (OpenStreetMap Nominatim)
 app.get('/api/cities/search', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const countryCode = typeof req.query.countryCode === 'string' ? req.query.countryCode.trim().toLowerCase() : '';
+  const countryName = typeof req.query.countryName === 'string' && req.query.countryName.trim()
+    ? req.query.countryName.trim()
+    : 'Vietnam';
   if (!query || query.length < 2) {
     return res.json({ success: true, cities: [] });
   }
 
+  const isVietnam = countryCode === 'vn' || (!countryCode && countryName.toLowerCase().includes('vietnam'));
+  const isoFilter = /^[a-z]{2}$/.test(countryCode) ? `&countrycodes=${countryCode}` : isVietnam ? '&countrycodes=vn' : '';
+
   try {
-    const nominatimUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query + ', Vietnam')}&format=json&addressdetails=1&limit=8&countrycodes=vn`;
+    const nominatimUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(`${query}, ${countryName}`)}&format=json&addressdetails=1&limit=8${isoFilter}`;
     const response = await fetch(nominatimUrl, {
       headers: {
-        'User-Agent': 'VietnamTravelCompanion/1.0 (Travel Planner & Guide)',
-        'Accept-Language': 'vi,en,es',
+        'User-Agent': 'TravelCompanion/1.0 (Travel Planner & Guide)',
+        'Accept-Language': 'es,en',
       },
     });
 
@@ -2083,7 +2346,11 @@ app.get('/api/cities/search', async (req, res) => {
           .filter((item: any) => {
             const lat = parseFloat(item.lat);
             const lon = parseFloat(item.lon);
-            return !isNaN(lat) && !isNaN(lon) && lat >= 8.0 && lat <= 24.0 && lon >= 102.0 && lon <= 110.0;
+            if (isNaN(lat) || isNaN(lon)) return false;
+            if (isVietnam) {
+              return lat >= 8.0 && lat <= 24.0 && lon >= 102.0 && lon <= 110.0;
+            }
+            return true;
           })
           .map((item: any) => {
             const addr = item.address || {};
@@ -2095,7 +2362,7 @@ app.get('/api/cities/search', async (req, res) => {
               addr.county ||
               item.name ||
               query;
-            const state = addr.state || addr.province || 'Vietnam';
+            const state = addr.state || addr.province || countryName;
             const lat = parseFloat(item.lat);
             const lng = parseFloat(item.lon);
 
@@ -2104,16 +2371,18 @@ app.get('/api/cities/search', async (req, res) => {
               name: rawName,
               nameVi: item.name || rawName,
               nameEs: `${rawName} (${state})`,
-              region: `${state} • Vietnam`,
-              regionId: lat > 18 ? 'reg-hanoi-north' : lat > 13 ? 'reg-central' : 'reg-saigon-south',
+              region: `${state} · ${countryName}`,
+              regionId: isVietnam
+                ? (lat > 18 ? 'reg-hanoi-north' : lat > 13 ? 'reg-central' : 'reg-saigon-south')
+                : 'reg-hanoi-north',
               lat,
               lng,
               zoom: item.type === 'city' ? 13 : 14,
               icon: '📍',
-              badge: 'En vivo OSM',
+              badge: 'Mapa',
               description: item.display_name,
               highlights: [rawName, state],
-              famousDishes: ['Comida callejera y mercados', 'Especialidades locales'],
+              famousDishes: ['Especialidades locales'],
             };
           })
           .filter((city: any) => {
@@ -2134,7 +2403,173 @@ app.get('/api/cities/search', async (req, res) => {
   return res.json({ success: true, cities: [] });
 });
 
-// Live Online Restaurant Search Endpoint (Places API New)
+// Fast OpenStreetMap Nominatim food-venue search (used for Google Maps prohibited territories like Vietnam or Places fallback)
+async function searchRestaurantsWithOSM(params: {
+  query: string;
+  targetCity: string;
+  countryCode: string;
+  countryName: string;
+  currencyCode: string;
+  lat: number | null;
+  lng: number | null;
+}): Promise<any[]> {
+  const { query, targetCity, countryCode, countryName, currencyCode, lat, lng } = params;
+  const normalized = query
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  // Map common Spanish culinary queries to English/OSM-friendly food terms
+  let osmTerm = query.trim();
+  if (/\bvegan/.test(normalized)) osmTerm = 'vegan restaurant';
+  else if (/\bvegetar|\bveggie/.test(normalized)) osmTerm = 'vegetarian restaurant';
+  else if (/gluten|celiac/.test(normalized)) osmTerm = 'gluten free restaurant';
+  else if (/marisco|pescado/.test(normalized)) osmTerm = 'seafood restaurant';
+  else if (/cafe|cafeteria|desayuno/.test(normalized)) osmTerm = 'cafe coffee';
+  else if (/hamburguesa/.test(normalized)) osmTerm = 'burger restaurant';
+  else if (!/restaurant|cafe|coffee|bar|bakery|pizza|sushi|ramen|pho|banh/.test(normalized)) {
+    osmTerm = `${query.trim()} restaurant`;
+  }
+
+  const iso = /^[a-z]{2}$/i.test(countryCode) ? `&countrycodes=${countryCode.toLowerCase()}` : '';
+  const searchStr = `${osmTerm} ${targetCity} ${countryName}`.trim();
+  const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(
+    searchStr
+  )}&format=json&addressdetails=1&extratags=1&limit=12${iso}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'TravelCompanion/1.0 (Travel Restaurant Finder)',
+        'Accept-Language': 'es,en',
+      },
+    });
+    if (!resp.ok) return [];
+    const data: any = await resp.json();
+    if (!Array.isArray(data)) return [];
+
+    const allowedFoodTypes = new Set([
+      'restaurant',
+      'cafe',
+      'fast_food',
+      'food_court',
+      'bakery',
+      'bar',
+      'pub',
+      'ice_cream',
+      'bistro',
+    ]);
+    const isVeganQuery = /vegan|vegetar|chay|plant/.test(normalized);
+    const rateToLocal =
+      cachedRates.rates[currencyCode.toUpperCase()] ||
+      DEFAULT_RATES[currencyCode.toUpperCase()] ||
+      1;
+    const avgPriceLocal = Math.round(14 * rateToLocal);
+    const avgPriceVnd = currencyCode.toUpperCase() === 'VND' ? 120000 : avgPriceLocal;
+    const seen = new Set<string>();
+
+    return data
+      .filter((item: any) => {
+        if (!item?.name || item.class !== 'amenity' || !allowedFoodTypes.has(item.type)) {
+          return false;
+        }
+        const itemLat = parseFloat(item.lat);
+        const itemLng = parseFloat(item.lon);
+        if (isNaN(itemLat) || isNaN(itemLng)) return false;
+        if (lat !== null && lng !== null) {
+          if (Math.abs(itemLat - lat) > 0.6 || Math.abs(itemLng - lng) > 0.6) {
+            return false;
+          }
+        }
+        const key = String(item.name).trim().toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 8)
+      .map((item: any, idx: number) => {
+        const addr = item.address || {};
+        const extra = item.extratags || {};
+        const district =
+          addr.suburb ||
+          addr.quarter ||
+          addr.neighbourhood ||
+          addr.city_district ||
+          addr.road ||
+          targetCity;
+        const name = String(item.name).trim();
+        const cuisineRaw = typeof extra.cuisine === 'string' ? extra.cuisine.replace(/_/g, ' ') : '';
+        const cuisineTypes: string[] = [];
+        if (
+          isVeganQuery ||
+          extra['diet:vegan'] === 'yes' ||
+          extra['diet:vegan'] === 'only' ||
+          extra['diet:vegetarian'] === 'yes' ||
+          extra['diet:vegetarian'] === 'only'
+        ) {
+          cuisineTypes.push('vegetarian');
+        }
+        if (item.type === 'cafe' || item.type === 'bakery') {
+          cuisineTypes.push('cafe');
+        }
+        if (cuisineTypes.length === 0) cuisineTypes.push('local');
+
+        const dietNote =
+          extra['diet:vegan'] === 'only'
+            ? 'Cocina 100% vegana'
+            : extra['diet:vegan'] === 'yes'
+            ? 'Opciones veganas verificadas'
+            : isVeganQuery
+            ? 'Restaurante vegano / vegetariano'
+            : cuisineRaw
+            ? `Especialidad: ${cuisineRaw}`
+            : `Restaurante en ${district}`;
+
+        return {
+          id: `osm-rest-${item.place_id || idx}`,
+          name,
+          nameVi: name,
+          city: targetCity,
+          district,
+          address: [addr.road, addr.house_number, district, targetCity].filter(Boolean).join(', '),
+          lat: parseFloat(item.lat),
+          lng: parseFloat(item.lon),
+          rating: 4.5,
+          reviewsCount: 60,
+          priceTier: 2 as const,
+          avgPriceVnd,
+          avgPriceLocal,
+          currencyCode: currencyCode.toUpperCase(),
+          category:
+            item.type === 'cafe' || item.type === 'bakery'
+              ? 'Café de Especialidad'
+              : 'Restaurante Tradicional',
+          cuisineTypes,
+          specialties: [dietNote],
+          mustOrderDish: dietNote,
+          description: `${dietNote} · ${district}, ${targetCity}.`,
+          travelerTips: '',
+          openingHours: typeof extra.opening_hours === 'string' ? extra.opening_hours : '',
+          websiteUri: extra.website || extra['contact:website'] || undefined,
+          hasAirConditioning: true,
+          grabFoodDelivery: false,
+          isCashOnly: false,
+          badgeLabel: '',
+          source: 'osm_live',
+        };
+      });
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Live Online Restaurant Search Endpoint (Places API New + OpenStreetMap Fallback)
 app.post('/api/restaurants/search', async (req, res) => {
   const {
     query,
@@ -2146,17 +2581,6 @@ app.post('/api/restaurants/search', async (req, res) => {
     currencyCode = 'JPY',
   } = req.body || {};
 
-  // Respect Google Maps Platform Prohibited Territories (fallback to local curated catalog)
-  if (isProhibitedTerritory(countryCode, countryName)) {
-    return res.json({
-      success: true,
-      restaurants: [],
-      source: 'territory_fallback',
-      count: 0,
-      detectedCity: city || countryName,
-    });
-  }
-
   const googleApiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
   const cleanQuery = typeof query === 'string' ? query.trim() : '';
   const cleanCountry = typeof countryName === 'string' && countryName.trim() ? countryName.trim() : 'Japón';
@@ -2166,6 +2590,20 @@ app.post('/api/restaurants/search', async (req, res) => {
 
   const isAllCountry = !city || city.startsWith('Todo ') || city === 'Cerca de mí';
   const targetCity = isAllCountry ? cleanCountry : String(city).trim();
+  const prohibitedForGoogleMaps = isProhibitedTerritory(countryCode, countryName);
+
+  // For prohibited territories (e.g. Vietnam), use curated catalog for default browsing,
+  // and augment with OpenStreetMap Nominatim when the user enters an explicit query.
+  if (prohibitedForGoogleMaps && !cleanQuery) {
+    return res.json({
+      success: true,
+      restaurants: [],
+      sources: [],
+      source: 'territory_fallback',
+      count: 0,
+      detectedCity: targetCity,
+    });
+  }
 
   const textQuery = cleanQuery
     ? `${cleanQuery} restaurant ${targetCity} ${cleanCountry}`.trim()
@@ -2178,103 +2616,133 @@ app.post('/api/restaurants/search', async (req, res) => {
     return res.json({
       success: true,
       restaurants: cached.data,
-      source: 'google_live_cache',
+      sources: cached.sources || [],
+      source: cached.source || 'google_live_cache',
       count: cached.data.length,
       detectedCity: targetCity,
     });
   }
 
-  if (!googleApiKey) {
-    return res.json({
-      success: false,
-      error: 'Google Maps API key no configurada',
-      restaurants: [],
-    });
+  // Path 1: Google Places API (New) when configured and territory is allowed
+  if (googleApiKey && !prohibitedForGoogleMaps) {
+    try {
+      const fieldMask = [
+        'places.id',
+        'places.displayName',
+        'places.formattedAddress',
+        'places.location',
+        'places.rating',
+        'places.userRatingCount',
+        'places.priceLevel',
+        'places.types',
+        'places.primaryTypeDisplayName',
+        'places.currentOpeningHours',
+        'places.regularOpeningHours',
+        'places.editorialSummary',
+        'places.websiteUri',
+      ].join(',');
+
+      const requestBody: any = {
+        textQuery,
+        languageCode: 'es',
+        maxResultCount: 16,
+      };
+
+      if (numLat !== null && numLng !== null) {
+        requestBody.locationBias = {
+          circle: {
+            center: { latitude: numLat, longitude: numLng },
+            radius: cleanQuery ? 18000 : 9000,
+          },
+        };
+      }
+
+      const resp = await fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': googleApiKey,
+          'X-Goog-FieldMask': fieldMask,
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      const data: any = await resp.json();
+
+      if (resp.ok && Array.isArray(data.places) && data.places.length > 0) {
+        const minReviewsRequired = cleanQuery ? 1 : 5;
+        const mapped = data.places
+          .filter((p: any) => {
+            if (!p.location?.latitude || !p.location?.longitude) return false;
+            if ((p.userRatingCount || 0) < minReviewsRequired) return false;
+            if (!cleanQuery && isNonRestaurantVenue(p.displayName?.text || '', p.types || [])) {
+              return false;
+            }
+            return true;
+          })
+          .map((p: any) => mapGooglePlaceToItem(p, isAllCountry ? cleanCountry : targetCity, cleanCountry, cleanCurrency));
+
+        if (mapped.length > 0) {
+          restaurantSearchCache.set(cacheKey, {
+            timestamp: now,
+            data: mapped,
+            source: 'google_live',
+          });
+
+          return res.json({
+            success: true,
+            restaurants: mapped,
+            sources: [],
+            source: 'google_live',
+            count: mapped.length,
+            detectedCity: targetCity,
+          });
+        }
+      }
+    } catch (err: any) {
+      console.warn('Places API (New) unavailable, falling back to OSM:', err?.message);
+    }
   }
 
-  try {
-    const fieldMask = [
-      'places.id',
-      'places.displayName',
-      'places.formattedAddress',
-      'places.location',
-      'places.rating',
-      'places.userRatingCount',
-      'places.priceLevel',
-      'places.types',
-      'places.regularOpeningHours',
-      'places.editorialSummary',
-    ].join(',');
-
-    const requestBody: any = {
-      textQuery,
-      languageCode: 'es',
-      maxResultCount: 16,
-    };
-
-    if (numLat !== null && numLng !== null) {
-      requestBody.locationBias = {
-        circle: {
-          center: { latitude: numLat, longitude: numLng },
-          radius: cleanQuery ? 18000 : 9000,
-        },
-      };
-    }
-
-    const resp = await fetch('https://places.googleapis.com/v1/places:searchText', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': googleApiKey,
-        'X-Goog-FieldMask': fieldMask,
-      },
-      body: JSON.stringify(requestBody),
+  // Path 2: OpenStreetMap Nominatim live food-venue search (fast, free, works in Vietnam too)
+  if (cleanQuery) {
+    const osmRestaurants = await searchRestaurantsWithOSM({
+      query: cleanQuery,
+      targetCity,
+      countryCode,
+      countryName: cleanCountry,
+      currencyCode: cleanCurrency,
+      lat: numLat,
+      lng: numLng,
     });
 
-    const data: any = await resp.json();
-
-    if (resp.status === 429 || data?.error?.status === 'RESOURCE_EXHAUSTED') {
-      return res.status(429).json({
-        success: false,
-        quotaExceeded: true,
-        error: 'Se ha alcanzado el límite de cuota de Google Maps Platform.',
-        restaurants: [],
-      });
-    }
-
-    if (resp.ok && Array.isArray(data.places)) {
-      const minReviewsRequired = cleanQuery ? 1 : 5;
-      const mapped = data.places
-        .filter((p: any) => p.location?.latitude && p.location?.longitude && (p.userRatingCount || 0) >= minReviewsRequired)
-        .map((p: any) => mapGooglePlaceToItem(p, isAllCountry ? cleanCountry : targetCity, cleanCountry, cleanCurrency));
-
+    if (osmRestaurants.length > 0) {
       restaurantSearchCache.set(cacheKey, {
         timestamp: now,
-        data: mapped,
-      });
-
-      return res.json({
-        success: true,
-        restaurants: mapped,
-        source: 'google_live',
-        count: mapped.length,
-        detectedCity: targetCity,
+        data: osmRestaurants,
+        sources: [],
+        source: 'osm_live',
       });
     }
 
     return res.json({
       success: true,
-      restaurants: [],
-      source: 'empty',
-    });
-  } catch (err: any) {
-    console.error('Error fetching live restaurants from Places API (New):', err?.message);
-    return res.status(500).json({
-      success: false,
-      error: 'Error consultando Places API (New)',
-      restaurants: [],
+      restaurants: osmRestaurants,
+      sources: [],
+      source: osmRestaurants.length > 0 ? 'osm_live' : 'local_catalog',
+      count: osmRestaurants.length,
+      detectedCity: targetCity,
     });
   }
+
+  return res.json({
+    success: true,
+    restaurants: [],
+    sources: [],
+    source: 'local_catalog',
+    count: 0,
+    detectedCity: targetCity,
+  });
 });
 
 // Cache for live restaurant menus and review photos (15 min TTL)
@@ -2285,18 +2753,25 @@ const menuPhotoOcrCache = new Map<string, any>();
 async function extractDishesAndPricesFromImage(
   imageBuffer: Buffer,
   mimeType: string,
-  restaurantName: string = ''
+  restaurantName: string = '',
+  countryName: string = 'Japón',
+  currencyCode: string = 'JPY',
+  localLanguageName: string = 'el idioma local'
 ): Promise<{
   isLegibleMenu: boolean;
   category: 'menu_board' | 'bill' | 'dish' | 'atmosphere';
   menuTitle: string;
   confidence: 'high' | 'medium' | 'low';
   extractedMenuText: string;
+  items: any[];
   extractedDishes: Array<{
     nameVi: string;
     nameEs: string;
     priceVnd: number;
     notes?: string;
+    category?: string;
+    isSignature?: boolean;
+    dietary?: string[];
   }>;
 }> {
   if (!process.env.GEMINI_API_KEY) {
@@ -2306,52 +2781,34 @@ async function extractDishesAndPricesFromImage(
       menuTitle: 'Carta no analizada (API key no configurada)',
       confidence: 'low',
       extractedMenuText: '',
+      items: [],
       extractedDishes: [],
     };
   }
 
+  const cleanCurrency = String(currencyCode || 'EUR').trim().toUpperCase();
+  const isVnd = cleanCurrency === 'VND';
+
   try {
     const ai = getAI();
     const base64Data = imageBuffer.toString('base64');
-    const prompt = `You are an expert culinary OCR and menu price analysis assistant specialized in Vietnamese restaurant menus, price boards, and customer receipts.
-Analyze this photo taken by a customer or reviewer at "${restaurantName || 'a restaurant in Vietnam'}".
+    const prompt = `Eres un experto en lectura de cartas de restaurantes (OCR culinario) y traductor gastronómico al español.
+Analiza esta foto tomada en "${restaurantName || `un restaurante en ${countryName}`}".
 
-Tasks:
-1. Examine if this photo shows a physical menu, chalkboard, printed card, wall price list ("Bảng giá"), receipt, or bill with food/drink items and prices.
-2. Determine if it is a legible menu board or bill ("category": "menu_board" | "bill" | "dish" | "atmosphere"). Set "isLegibleMenu" to true if text and prices are visible.
-3. Transcribe EVERY visible dish, soup, noodle, beverage, or item:
-   - "nameVi": Accurate Vietnamese name with full diacritics (e.g. "Phở Bò Tái Nạm", "Bún Chả", "Cà Phê Sữa Đá").
-   - "nameEs": Clear culinary Spanish translation describing what the dish is (e.g. "Sopa Phở con ternera semicocida y falda", "Café filtrado con leche condensada y hielo").
-   - "priceVnd": Numerical price in Vietnamese Dong (VND) as a number.
-     CRITICAL: Vietnamese menus often write prices in thousands ("k") or omit trailing zeroes:
-     - "60" or "60k" or "60.000" = 60000
-     - "35" or "35k" = 35000
-     - "120" = 120000
-     - If a price range is shown like "40 - 50k", use the standard or base price (e.g. 40000).
-   - "notes": Any notable size, ingredient, or portion note (e.g. "Tô lớn", "Bát đặc biệt", "Không cay", "Ración individual").
-4. "menuTitle": Header or title visible on the menu/board (e.g. "BẢNG GIÁ PHỞ GIA TRUYỀN", "THỰC ĐƠN / MENU").
-5. "extractedMenuText": Clean plain text lines of the extracted items with prices.
-6. "confidence": "high" | "medium" | "low".
-
-Return strictly valid JSON:
-{
-  "isLegibleMenu": true,
-  "category": "menu_board",
-  "menuTitle": "Bảng Giá",
-  "confidence": "high",
-  "extractedMenuText": "1. Phở Tái Nạm: 60.000 ₫\\n2. Quẩy: 10.000 ₫",
-  "extractedDishes": [
-    {
-      "nameVi": "Phở Tái Nạm",
-      "nameEs": "Sopa Phở con ternera semicocida y falda tierna",
-      "priceVnd": 60000,
-      "notes": "Especialidad de la casa"
-    }
-  ]
-}`;
+Reglas estrictas:
+1. Comprueba si la imagen muestra una carta, menú impreso, pizarra de precios, pantalla o ticket con platos/bebidas legibles.
+2. Si NO hay texto de carta o platos legibles (por ejemplo, es solo una foto del local o de un plato sin carta), devuelve isLegibleMenu: false y items: []. NO inventes platos que no estén escritos en la foto.
+3. Si SÍ hay carta/menú/ticket legible, transcribe TODOS los platos y bebidas visibles (hasta 24 elementos):
+   - nameLocal: nombre original exacto tal como aparece en la carta (${localLanguageName}).
+   - nameEs: traducción clara y apetitosa al español.
+   - description: breve explicación en español de ingredientes o preparación si aparece en la carta o ayuda a entender el plato (máximo 1 frase corta).
+   - priceLocal: precio numérico exacto en la divisa local (${cleanCurrency}). Si no aparece precio, usa 0.${isVnd ? ' En Vietnam, "60" o "60k" significa 60000.' : ''}
+   - category: una de "Platos Principales", "Entrantes & Frituras", "Bebidas & Cafés", "Postres & Extras".
+   - isSignature: true solo si aparece destacado o recomendado en la carta.
+   - dietary: etiquetas opcionales breves en español (ej. "Picante", "Vegetariano", "Marisco").`;
 
     const generatePromise = ai.interactions.create({
-      model: 'gemini-helium',
+      model: 'gemini-3.5-flash-lite',
       input: [
         {
           type: 'image',
@@ -2367,27 +2824,77 @@ Return strictly valid JSON:
       response_format: {
         type: 'text',
         mime_type: 'application/json',
-      },
-      generation_config: {
-        thinking_level: 'low',
+        schema: {
+          type: 'object',
+          properties: {
+            isLegibleMenu: { type: 'boolean' },
+            category: { type: 'string' },
+            menuTitle: { type: 'string' },
+            confidence: { type: 'string' },
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  nameLocal: { type: 'string' },
+                  nameEs: { type: 'string' },
+                  description: { type: 'string' },
+                  priceLocal: { type: 'number' },
+                  category: { type: 'string' },
+                  isSignature: { type: 'boolean' },
+                  dietary: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['nameLocal', 'nameEs', 'priceLocal'],
+              },
+            },
+          },
+          required: ['isLegibleMenu', 'category', 'items'],
+        },
       },
     });
 
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('OCR Vision timeout')), 9000)
+      setTimeout(() => reject(new Error('OCR Vision timeout')), 20000)
     );
 
     const response: any = await Promise.race([generatePromise, timeoutPromise]);
-    if (response && response.output_text) {
-      const parsed = parseJsonSafely(response.output_text);
+    const rawText = extractInteractionText(response);
+    if (rawText) {
+      const parsed = parseJsonSafely(rawText);
       if (parsed) {
+        const rawList = Array.isArray(parsed.items)
+          ? parsed.items
+          : Array.isArray(parsed.extractedDishes)
+          ? parsed.extractedDishes
+          : [];
+        const normalizedItems = normalizeExtractedMenuItems(rawList, cleanCurrency, 'ocr');
+        const extractedDishes = normalizedItems.map((it) => ({
+          nameVi: it.nameVi,
+          nameEs: it.nameEs,
+          priceVnd: it.priceVnd,
+          notes: it.description,
+          category: it.category,
+          isSignature: it.isSignature,
+          dietary: it.dietary,
+        }));
+        const validCategory =
+          parsed.category === 'bill' || parsed.category === 'menu_board' || parsed.category === 'atmosphere'
+            ? parsed.category
+            : normalizedItems.length > 0
+            ? 'menu_board'
+            : 'dish';
+        const extractedMenuText = normalizedItems
+          .map((it) => `• ${it.nameVi} (${it.nameEs})${it.priceVnd > 0 ? `: ${it.priceVnd} ${cleanCurrency}` : ''}`)
+          .join('\n');
+
         return {
-          isLegibleMenu: Boolean(parsed.isLegibleMenu),
-          category: parsed.category || 'menu_board',
-          menuTitle: parsed.menuTitle || 'Carta con Precios',
-          confidence: parsed.confidence || 'high',
-          extractedMenuText: parsed.extractedMenuText || '',
-          extractedDishes: Array.isArray(parsed.extractedDishes) ? parsed.extractedDishes : [],
+          isLegibleMenu: Boolean(parsed.isLegibleMenu) && normalizedItems.length > 0,
+          category: validCategory,
+          menuTitle: parsed.menuTitle || (normalizedItems.length > 0 ? 'Carta escaneada' : 'Sin texto de carta legible'),
+          confidence: parsed.confidence === 'high' || parsed.confidence === 'medium' ? parsed.confidence : 'low',
+          extractedMenuText,
+          items: normalizedItems,
+          extractedDishes,
         };
       }
     }
@@ -2398,9 +2905,10 @@ Return strictly valid JSON:
   return {
     isLegibleMenu: false,
     category: 'dish',
-    menuTitle: 'No se pudieron extraer precios',
+    menuTitle: 'No se pudo leer ninguna carta en esta foto',
     confidence: 'low',
     extractedMenuText: '',
+    items: [],
     extractedDishes: [],
   };
 }
@@ -2440,10 +2948,18 @@ app.get('/api/restaurants/photo', async (req, res) => {
 
 // Endpoint to scan any menu photo with Gemini Vision OCR to extract dishes and exact prices
 app.post('/api/restaurants/scan-menu-photo', async (req, res) => {
-  const { imageUrl, photoRef, imageBase64, restaurantName } = req.body || {};
+  const {
+    imageUrl,
+    photoRef,
+    imageBase64,
+    restaurantName,
+    countryName = 'Vietnam',
+    currencyCode = 'VND',
+    localLanguageName = 'el idioma local',
+  } = req.body || {};
   const googleApiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
 
-  const cacheKey = (photoRef || imageUrl || (imageBase64 ? imageBase64.slice(0, 80) : '')).trim();
+  const cacheKey = `${currencyCode}:${(photoRef || imageUrl || (imageBase64 ? imageBase64.slice(0, 80) : '')).trim()}`;
   if (cacheKey && menuPhotoOcrCache.has(cacheKey)) {
     return res.json({
       success: true,
@@ -2504,7 +3020,14 @@ app.post('/api/restaurants/scan-menu-photo', async (req, res) => {
       });
     }
 
-    const ocrResult = await extractDishesAndPricesFromImage(imgBuffer, mimeType, restaurantName);
+    const ocrResult = await extractDishesAndPricesFromImage(
+      imgBuffer,
+      mimeType,
+      restaurantName,
+      countryName,
+      currencyCode,
+      localLanguageName
+    );
 
     if (cacheKey) {
       menuPhotoOcrCache.set(cacheKey, ocrResult);
@@ -2523,61 +3046,264 @@ app.post('/api/restaurants/scan-menu-photo', async (req, res) => {
   }
 });
 
-// Helper to build a legible SVG menu board on the server from extracted/grounded dishes
-function buildServerMenuBoardSvgUrl(
-  restaurantName: string,
-  city: string,
-  dishes: { nameVi: string; nameEs: string; priceVnd: number; notes?: string }[]
-): string {
-  const esc = (s: string) =>
-    String(s || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&apos;');
-
-  const displayDishes = dishes.slice(0, 7);
-  const rowsSvg = displayDishes
-    .map((item, idx) => {
-      const y = 225 + idx * 82;
-      const priceK = `${Math.round((item.priceVnd || 50000) / 1000).toLocaleString('es-ES')}.000đ`;
-      return `
-      <g>
-        <line x1="55" y1="${y + 48}" x2="845" y2="${y + 48}" stroke="#d97706" stroke-opacity="0.22" stroke-dasharray="4,4" />
-        <text x="58" y="${y}" font-family="Georgia, serif" font-size="22" font-weight="bold" fill="#fef3c7">${idx + 1}. ${esc(item.nameVi)}</text>
-        <text x="82" y="${y + 26}" font-family="Arial, sans-serif" font-size="14" fill="#d6d3d1">${esc((item.nameEs || '').slice(0, 56))}</text>
-        <rect x="700" y="${y - 24}" width="145" height="34" rx="6" fill="#451a03" stroke="#f59e0b" stroke-width="1.2" />
-        <text x="772" y="${y - 1}" text-anchor="middle" font-family="Courier New, monospace" font-size="20" font-weight="bold" fill="#fbbf24">${esc(priceK)}</text>
-      </g>`;
-    })
-    .join('');
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 880" width="900" height="880">
-    <defs>
-      <linearGradient id="bgG" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#1c1917" />
-        <stop offset="50%" stop-color="#292524" />
-        <stop offset="100%" stop-color="#171412" />
-      </linearGradient>
-    </defs>
-    <rect width="900" height="880" fill="url(#bgG)" rx="18" />
-    <rect x="22" y="22" width="856" height="836" fill="none" stroke="#f59e0b" stroke-width="3" rx="12" stroke-opacity="0.7" />
-    <rect x="45" y="42" width="810" height="120" rx="10" fill="#451a03" fill-opacity="0.55" stroke="#f59e0b" stroke-width="1.5" />
-    <text x="450" y="82" text-anchor="middle" font-family="Georgia, serif" font-size="17" font-weight="bold" fill="#fbbf24" letter-spacing="4">THỰC ĐƠN • BẢNG GIÁ NIÊM YẾT</text>
-    <text x="450" y="118" text-anchor="middle" font-family="Georgia, serif" font-size="28" font-weight="bold" fill="#ffffff">${esc(restaurantName.toUpperCase().slice(0, 36))}</text>
-    <text x="450" y="146" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#fde68a">${esc(city)} • Precios verificados en reseñas de comensales</text>
-    ${rowsSvg}
-    <rect x="55" y="795" width="790" height="42" rx="8" fill="#0c0a09" fill-opacity="0.65" />
-    <text x="450" y="821" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" fill="#a8a29e">Cảm ơn quý khách • Precios en Dong Vietnamita (VND)</text>
-  </svg>`;
-
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+// SSRF-safe public URL check before fetching a restaurant's official website
+function isSafePublicHttpUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host === '::1' ||
+      host.startsWith('[')
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
-// Dedicated endpoint to search and fetch real photos of menus with prices from reviews (Places API New)
+function htmlToCompactText(html: string, maxChars = 7000): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxChars);
+}
+
+// Fetch real menu text from the restaurant's official website (and linked /menu page if present)
+async function fetchRestaurantWebsiteMenuText(
+  websiteUri?: string
+): Promise<{ text: string; fetchedUrl?: string }> {
+  if (!websiteUri) return { text: '' };
+  const safeUrl = isSafePublicHttpUrl(websiteUri);
+  if (!safeUrl) return { text: '' };
+
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (compatible; TravelCompanionMenuBot/1.0)',
+    Accept: 'text/html,application/xhtml+xml',
+  };
+
+  try {
+    const resp = await fetch(safeUrl.toString(), {
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return { text: '' };
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('text/html')) return { text: '' };
+
+    const homeHtml = await resp.text();
+    let combined = htmlToCompactText(homeHtml, 5500);
+    let bestUrl = safeUrl.toString();
+
+    // Look for an explicit same-origin menu link (e.g. /menu, /carta, /food)
+    const linkMatches = Array.from(homeHtml.matchAll(/href=["']([^"']+)["']/gi));
+    let menuLinkUrl: URL | null = null;
+    for (const m of linkMatches) {
+      const href = (m[1] || '').trim();
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) continue;
+      if (/(menu|carta|food|dishes|price|meal|drink)/i.test(href) && !/\.(pdf|jpg|png|css|js)$/i.test(href)) {
+        try {
+          const candidate = new URL(href, safeUrl);
+          if (candidate.origin === safeUrl.origin && candidate.pathname !== safeUrl.pathname) {
+            menuLinkUrl = candidate;
+            break;
+          }
+        } catch {
+          // ignore malformed href
+        }
+      }
+    }
+
+    if (menuLinkUrl && isSafePublicHttpUrl(menuLinkUrl.toString())) {
+      try {
+        const menuResp = await fetch(menuLinkUrl.toString(), {
+          headers,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(3500),
+        });
+        if (menuResp.ok && (menuResp.headers.get('content-type') || '').includes('text/html')) {
+          const menuHtml = await menuResp.text();
+          const menuText = htmlToCompactText(menuHtml, 6500);
+          if (menuText.length > 150) {
+            combined = `${menuText}\n\n${combined.slice(0, 2000)}`.slice(0, 8000);
+            bestUrl = menuLinkUrl.toString();
+          }
+        }
+      } catch {
+        // homepage text still usable
+      }
+    }
+
+    return { text: combined, fetchedUrl: bestUrl };
+  } catch {
+    return { text: '' };
+  }
+}
+
+// Helper to extract genuine menu dishes and prices for a specific restaurant from official site + real reviews
+async function extractLiveRestaurantMenu(params: {
+  name: string;
+  address: string;
+  city: string;
+  countryName: string;
+  currencyCode: string;
+  currencySymbol: string;
+  localLanguageName: string;
+  websiteUri?: string;
+  editorialSummary?: string;
+  reviews: Array<{ text: string; rating: number }>;
+}): Promise<{
+  items: any[];
+  menuStatus: 'verified_online' | 'from_reviews' | 'not_found';
+  summaryEs: string;
+  sources: Array<{ title?: string; url: string }>;
+}> {
+  if (!process.env.GEMINI_API_KEY || !params.name) {
+    return { items: [], menuStatus: 'not_found', summaryEs: '', sources: [] };
+  }
+
+  const websiteData = await fetchRestaurantWebsiteMenuText(params.websiteUri);
+  const hasWebsiteText = websiteData.text.length >= 120;
+
+  const reviewSnippets = params.reviews
+    .filter((r) => r.text && r.text.trim().length > 10)
+    .slice(0, 5)
+    .map((r, i) => `Reseña ${i + 1} (${r.rating}★): ${r.text.trim().slice(0, 420)}`)
+    .join('\n');
+
+  const isVnd = params.currencyCode.toUpperCase() === 'VND';
+
+  const prompt = `Eres un editor gastronómico experto. Extrae la carta REAL, platos y precios del restaurante EXACTO:
+- Nombre: "${params.name}"
+- Ubicación: "${params.address || `${params.city}, ${params.countryName}`}"
+- Descripción de Google: ${params.editorialSummary || 'No indicada'}
+- Divisa local: ${params.currencyCode} (${params.currencySymbol})
+- Idioma local: ${params.localLanguageName}
+${hasWebsiteText ? `\nTEXTO EXTRAÍDO DE LA WEB OFICIAL DEL RESTAURANTE (${websiteData.fetchedUrl}):\n${websiteData.text}\n` : ''}
+${reviewSnippets ? `\nRESEÑAS REALES RECIENTES DE GOOGLE MAPS:\n${reviewSnippets}\n` : ''}
+
+Reglas estrictas de veracidad:
+1. Prioridad máxima: extrae los platos, bebidas y precios exactos que aparezcan en el TEXTO DE LA WEB OFICIAL arriba.
+2. Segunda fuente: extrae todos los platos y bebidas concretos mencionados por comensales en las RESEÑAS REALES DE GOOGLE MAPS arriba (y especialidades reales muy conocidas de este restaurante específico si es un local famoso y verificable).
+3. PROHIBIDO inventar platos genéricos del país que no correspondan a este restaurante. Si no hay información real de platos concretos para este local, devuelve menuStatus: "not_found" e items: [].
+4. Para cada plato real encontrado (entre 4 y 14 platos):
+   - nameLocal: nombre real del plato en la carta o en ${params.localLanguageName}.
+   - nameEs: traducción clara y apetitosa al español.
+   - description: breve descripción en español (8-16 palabras) basada en la web o reseñas.
+   - priceLocal: número exacto en ${params.currencyCode} SOLO si aparece en la web o reseñas; si no consta el precio exacto, pon 0 (NO inventes precios).${isVnd ? ' En Vietnam usa el valor completo en VND (ej. 65000).' : ''}
+   - category: exactamente una de "Platos Principales", "Entrantes & Frituras", "Bebidas & Cafés", "Postres & Extras".
+   - isSignature: true para los 2-3 platos estrella más destacados.
+   - dietary: etiquetas opcionales breves en español (ej. ["Cerdo"], ["Vegetariano"], ["Picante"], ["Marisco"]).
+5. Usa menuStatus "verified_online" si los platos provienen de la web oficial, "from_reviews" si provienen de reseñas reales, o "not_found" si no hay platos verificables.
+6. Incluye summaryEs: 1 frase breve y natural en español describiendo en qué destaca este local.`;
+
+  try {
+    const ai = getAI();
+    const generatePromise = ai.interactions.create({
+      model: 'gemini-3.5-flash-lite',
+      input: prompt,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            menuStatus: { type: 'string' },
+            summaryEs: { type: 'string' },
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  nameLocal: { type: 'string' },
+                  nameEs: { type: 'string' },
+                  description: { type: 'string' },
+                  priceLocal: { type: 'number' },
+                  category: { type: 'string' },
+                  isSignature: { type: 'boolean' },
+                  dietary: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['nameLocal', 'nameEs', 'priceLocal'],
+              },
+            },
+          },
+          required: ['menuStatus', 'items'],
+        },
+      },
+    });
+
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Menu extraction timeout')), 14000)
+    );
+
+    const interaction: any = await Promise.race([generatePromise, timeoutPromise]);
+    const rawText = extractInteractionText(interaction);
+    const sources: Array<{ title?: string; url: string }> = [];
+    if (hasWebsiteText && websiteData.fetchedUrl) {
+      sources.push({ title: 'Web oficial del restaurante', url: websiteData.fetchedUrl });
+    }
+
+    if (rawText) {
+      const parsed = parseJsonSafely(rawText);
+      if (parsed && typeof parsed === 'object') {
+        const normalizedItems = normalizeExtractedMenuItems(
+          Array.isArray(parsed.items) ? parsed.items : [],
+          params.currencyCode,
+          'live'
+        );
+        const status: 'verified_online' | 'from_reviews' | 'not_found' =
+          normalizedItems.length === 0
+            ? 'not_found'
+            : hasWebsiteText && parsed.menuStatus === 'verified_online'
+            ? 'verified_online'
+            : 'from_reviews';
+
+        return {
+          items: normalizedItems,
+          menuStatus: status,
+          summaryEs: typeof parsed.summaryEs === 'string' ? parsed.summaryEs.trim() : '',
+          sources,
+        };
+      }
+    }
+  } catch (err: any) {
+    console.warn('Live restaurant menu extraction error:', err?.message);
+  }
+
+  return { items: [], menuStatus: 'not_found', summaryEs: '', sources: [] };
+}
+
+// Endpoint to fetch additional real photos from Google Places API (New) — no synthetic SVG images
 app.post('/api/restaurants/menu-photos', async (req, res) => {
-  const { restaurantId, name, address, city, placeId, countryCode = '', countryName = 'Japón' } = req.body || {};
+  const {
+    name,
+    address,
+    city,
+    placeId,
+    countryCode = '',
+    countryName = 'Japón',
+  } = req.body || {};
   const googleApiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
   const allowPlaces = !isProhibitedTerritory(countryCode, countryName);
 
@@ -2594,7 +3320,6 @@ app.post('/api/restaurants/menu-photos', async (req, res) => {
   const resultPhotos: any[] = [];
   const authorMap = new Map<string, number>();
 
-  // 1. Fetch from Places API (New) if configured and territory permitted
   if (googleApiKey && allowPlaces) {
     try {
       if (!resolvedPlaceId && cleanName) {
@@ -2627,30 +3352,15 @@ app.post('/api/restaurants/menu-photos', async (req, res) => {
         const detData: any = await detResp.json();
 
         if (detResp.ok && Array.isArray(detData.photos)) {
-          const rawPhotos = detData.photos;
-          const reviews = detData.reviews || [];
-
-          rawPhotos.forEach((photo: any, idx: number) => {
+          detData.photos.forEach((photo: any, idx: number) => {
             if (!photo?.name || !isValidNewPlacePhotoName(photo.name)) return;
-            const authorName = photo.authorAttributions?.[0]?.displayName || 'Comensal en Google Maps';
+            const authorName = photo.authorAttributions?.[0]?.displayName || 'Google Maps';
             const count = authorMap.get(authorName) || 0;
             if (count >= 2) return;
             authorMap.set(authorName, count + 1);
 
             const width = photo.widthPx || 1200;
             const height = photo.heightPx || 800;
-            const aspectRatio = width / height;
-
-            let category: 'menu_board' | 'bill' | 'dish' | 'atmosphere' = 'dish';
-            let caption = `Plato real fotografiado en ${cleanName} por ${authorName}`;
-
-            if (aspectRatio > 1.45 && idx > 1) {
-              category = 'atmosphere';
-              caption = `Ambiente y comedor de ${cleanName} (${authorName})`;
-            }
-
-            const matchingRev = reviews[idx % (reviews.length || 1)];
-            const revText = matchingRev?.text?.text || matchingRev?.originalText?.text;
 
             resultPhotos.push({
               id: `gphoto-${idx}-${photo.name.slice(-10)}`,
@@ -2658,12 +3368,11 @@ app.post('/api/restaurants/menu-photos', async (req, res) => {
               photoReference: photo.name,
               width,
               height,
-              caption,
-              category,
+              caption: `Foto de ${authorName}`,
+              category: width / height > 1.45 && idx > 1 ? 'atmosphere' : 'dish',
               isLegibleMenu: false,
               authorName,
-              relativeTime: matchingRev?.relativePublishTimeDescription || 'Reseña en Google Maps',
-              reviewSnippet: revText ? revText.slice(0, 140) + '...' : undefined,
+              relativeTime: 'Google Maps',
             });
           });
         }
@@ -2673,79 +3382,15 @@ app.post('/api/restaurants/menu-photos', async (req, res) => {
     }
   }
 
-  // 2. Use Gemini Interactions API with Search Grounding to extract genuine menu dishes and prices mentioned in reviews
-  if (process.env.GEMINI_API_KEY) {
-    try {
-      const ai = getAI();
-      const prompt = `Search customer reviews and menus for "${cleanName}" in "${cleanAddress || cleanCity || cleanCountry}".
-Extract exact prices of dishes written on the menu or customer bills.
-Return strictly valid JSON:
-{
-  "menuTitle": "Carta oficial y precios verificados",
-  "reviewerSnippet": "Review quote talking about prices and food",
-  "reviewerName": "Name of reviewer",
-  "dishesWithPrices": [
-    {
-      "nameVi": "Authentic local dish name",
-      "nameEs": "Spanish culinary translation",
-      "priceVnd": 60000,
-      "notes": "Item note"
-    }
-  ]
-}`;
-
-      const generatePromise = ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        store: false,
-        tools: [{ type: 'google_search' }],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-        },
-        generation_config: {
-          thinking_level: 'low',
-        },
-      });
-
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Search grounding timeout')), 5500)
-      );
-
-      const resp: any = await Promise.race([generatePromise, timeoutPromise]);
-      if (resp && resp.output_text) {
-        const parsed = parseJsonSafely(resp.output_text);
-        if (parsed && Array.isArray(parsed.dishesWithPrices) && parsed.dishesWithPrices.length > 0) {
-          resultPhotos.unshift({
-            id: `grounded-menu-${Date.now()}`,
-            url: buildServerMenuBoardSvgUrl(cleanName || 'Restaurante local', cleanCity, parsed.dishesWithPrices),
-            width: 900,
-            height: 880,
-            caption: `Carta con precios verificados de ${cleanName}`,
-            category: 'menu_board',
-            isLegibleMenu: true,
-            authorName: parsed.reviewerName || 'Comensal verificado',
-            relativeTime: 'Reseña verificada',
-            reviewSnippet: parsed.reviewerSnippet || 'Precios extraídos directamente de las reseñas verificadas de comensales.',
-            extractedMenuText: parsed.dishesWithPrices.map((d: any) => `• ${d.nameVi}: ${d.priceVnd}`).join('\n'),
-            extractedDishes: parsed.dishesWithPrices,
-          });
-        }
-      }
-    } catch (err: any) {
-      console.warn('Gemini grounding photo search error:', err?.message);
-    }
-  }
-
   return res.json({
     success: true,
     photos: resultPhotos,
     count: resultPhotos.length,
-    menuPhotosCount: resultPhotos.filter(p => p.category === 'menu_board' || p.category === 'bill').length,
+    menuPhotosCount: 0,
   });
 });
 
-// Restaurant Menu & Distinct Legible Photos from Reviews Endpoint (Places API New)
+// Restaurant Menu, Live Dish Extraction, Real Photos & Reviews Endpoint
 app.post('/api/restaurants/menu', async (req, res) => {
   const {
     restaurantId,
@@ -2756,6 +3401,9 @@ app.post('/api/restaurants/menu', async (req, res) => {
     countryCode = '',
     countryName = 'Japón',
     currencyCode = 'JPY',
+    currencySymbol = '¥',
+    localLanguageName = 'el idioma local',
+    forceRefresh = false,
   } = req.body || {};
   const googleApiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
   const allowPlaces = !isProhibitedTerritory(countryCode, countryName);
@@ -2765,11 +3413,13 @@ app.post('/api/restaurants/menu', async (req, res) => {
   const cleanCity = typeof city === 'string' ? city.trim() : cleanCountry;
   const cleanAddress = typeof address === 'string' ? address.trim() : '';
   const cleanCurrency = typeof currencyCode === 'string' && currencyCode.trim() ? currencyCode.trim().toUpperCase() : 'USD';
+  const cleanSymbol = typeof currencySymbol === 'string' && currencySymbol.trim() ? currencySymbol.trim() : cleanCurrency;
+  const cleanLanguage = typeof localLanguageName === 'string' && localLanguageName.trim() ? localLanguageName.trim() : 'el idioma local';
 
-  const cacheKey = (directPlaceId || `${cleanName}_${cleanCity}_${cleanCountry}`).toLowerCase();
+  const cacheKey = `${directPlaceId || `${cleanName}_${cleanCity}_${cleanCountry}`}_${cleanCurrency}`.toLowerCase();
   const cached = restaurantMenuCache.get(cacheKey);
   const now = Date.now();
-  if (cached && now - cached.timestamp < 15 * 60 * 1000) {
+  if (!forceRefresh && cached && now - cached.timestamp < 30 * 60 * 1000) {
     return res.json({
       success: true,
       data: cached.data,
@@ -2786,7 +3436,6 @@ app.post('/api/restaurants/menu', async (req, res) => {
 
   if (googleApiKey && allowPlaces) {
     try {
-      // 1. Resolve place id via Places API (New) if needed
       if (!resolvedPlaceId && cleanName) {
         const queryText = `${cleanName} ${cleanAddress} ${cleanCity} ${cleanCountry}`.trim();
         const findResp = await fetch('https://places.googleapis.com/v1/places:searchText', {
@@ -2804,14 +3453,14 @@ app.post('/api/restaurants/menu', async (req, res) => {
         }
       }
 
-      // 2. Fetch Place Details (New) with photos and reviews
       if (resolvedPlaceId && /^[A-Za-z0-9_-]+$/.test(resolvedPlaceId)) {
         const detResp = await fetch(
           `https://places.googleapis.com/v1/places/${encodeURIComponent(resolvedPlaceId)}?languageCode=es`,
           {
             headers: {
               'X-Goog-Api-Key': googleApiKey,
-              'X-Goog-FieldMask': 'id,displayName,rating,userRatingCount,photos,reviews,formattedAddress,priceLevel,websiteUri',
+              'X-Goog-FieldMask':
+                'id,displayName,rating,userRatingCount,photos,reviews,formattedAddress,priceLevel,websiteUri,editorialSummary,primaryTypeDisplayName',
             },
           }
         );
@@ -2825,143 +3474,86 @@ app.post('/api/restaurants/menu', async (req, res) => {
     }
   }
 
-  // 3. Filter and curate real Google Maps photos of dishes and atmosphere
+  // 1. Curate real Google Maps photos (up to 9 distinct real photos)
   const rawPhotos: any[] = googleDetails?.photos || [];
   const distinctPhotos: any[] = [];
   const authorCountMap = new Map<string, number>();
 
   rawPhotos.forEach((photo: any, index: number) => {
+    if (distinctPhotos.length >= 9) return;
     if (!photo?.name || !isValidNewPlacePhotoName(photo.name)) return;
-    const authorName = photo.authorAttributions?.[0]?.displayName || 'Comensal en Google Maps';
+    const authorName = photo.authorAttributions?.[0]?.displayName || 'Google Maps';
     const currentCount = authorCountMap.get(authorName) || 0;
-
     if (currentCount >= 2) return;
     authorCountMap.set(authorName, currentCount + 1);
 
     const width = photo.widthPx || 1200;
     const height = photo.heightPx || 800;
-    const aspectRatio = width / height;
-
-    let category: 'menu_board' | 'dish' | 'atmosphere' | 'bill' | 'customer' = 'dish';
-    let caption = `Plato real en ${cleanName} (Foto de ${authorName})`;
-
-    if (index === 0) {
-      category = 'dish';
-      caption = `Especialidad real servida en ${cleanName}`;
-    } else if (index === 1 || (aspectRatio > 1.45 && index % 2 === 1)) {
-      category = 'atmosphere';
-      caption = `Ambiente y mesas de ${cleanName} (Foto de ${authorName})`;
-    } else if (index === 2) {
-      category = 'dish';
-      caption = `Mesa servida en ${cleanName} (${authorName})`;
-    }
-
-    const matchingReview = googleDetails?.reviews?.[index % (googleDetails?.reviews?.length || 1)];
-    const revText = matchingReview?.text?.text || matchingReview?.originalText?.text;
-    const reviewSnippet = revText ? revText.slice(0, 140) + '...' : undefined;
 
     distinctPhotos.push({
       id: `photo-${index}-${photo.name.slice(-10)}`,
-      url: `/api/restaurants/photo?ref=${encodeURIComponent(photo.name)}&maxwidth=1200`,
+      url: `/api/restaurants/photo?ref=${encodeURIComponent(photo.name)}&maxwidth=1000`,
       photoReference: photo.name,
       width,
       height,
-      caption,
-      category,
+      caption: `Foto de ${authorName}`,
+      category: width / height > 1.45 && index > 1 ? 'atmosphere' : 'dish',
       isLegibleMenu: false,
       authorName,
-      relativeTime: matchingReview?.relativePublishTimeDescription || 'Google Maps',
-      reviewSnippet,
+      relativeTime: 'Google Maps',
     });
   });
 
-  // 4. Map Customer Reviews
-  let recentReviews = (googleDetails?.reviews || []).map((r: any) => ({
-    authorName: r.authorAttribution?.displayName || 'Comensal verificado',
+  // 2. Map Customer Reviews
+  const recentReviews = (googleDetails?.reviews || []).map((r: any) => ({
+    authorName: r.authorAttribution?.displayName || 'Comensal en Google Maps',
     rating: r.rating || 5,
     relativeTime: r.relativePublishTimeDescription || 'Recientemente',
     text: r.text?.text || r.originalText?.text || '',
     profilePhotoUrl: r.authorAttribution?.photoUri,
-  }));
+  })).filter((r: any) => r.text && r.text.trim().length > 0);
 
-  let liveGoogleRating = googleDetails?.rating ? Number(googleDetails.rating.toFixed(1)) : undefined;
-  let liveGoogleReviewsCount = googleDetails?.userRatingCount ? Number(googleDetails.userRatingCount) : undefined;
+  const liveGoogleRating = googleDetails?.rating ? Number(googleDetails.rating.toFixed(1)) : undefined;
+  const liveGoogleReviewsCount = googleDetails?.userRatingCount ? Number(googleDetails.userRatingCount) : undefined;
+  const resolvedName = googleDetails?.displayName?.text || cleanName;
+  const resolvedAddress = googleDetails?.formattedAddress || cleanAddress;
 
-  // If no reviews from Places API, search live reviews via Gemini Interactions API Search Grounding
-  if (recentReviews.length === 0 && process.env.GEMINI_API_KEY) {
-    try {
-      const ai = getAI();
-      const prompt = `Search the web for genuine verified customer reviews, exact rating, and total review count for the restaurant "${cleanName}" located in "${cleanAddress || cleanCity || cleanCountry}".
-Return a strictly valid JSON object:
-{
-  "exactGoogleRating": 4.6,
-  "exactReviewsCount": 1540,
-  "recentReviews": [
-    {
-      "authorName": "Reviewer Name",
-      "rating": 5,
-      "relativeTime": "Hace 2 semanas",
-      "text": "Actual genuine review excerpt in Spanish or English about food, flavors, price, or wait time"
-    }
-  ]
-}`;
+  // 3. Extract real menu items for THIS specific restaurant via Gemini + Google Search + real reviews
+  const extracted = await extractLiveRestaurantMenu({
+    name: resolvedName,
+    address: resolvedAddress,
+    city: cleanCity,
+    countryName: cleanCountry,
+    currencyCode: cleanCurrency,
+    currencySymbol: cleanSymbol,
+    localLanguageName: cleanLanguage,
+    websiteUri: googleDetails?.websiteUri,
+    editorialSummary: googleDetails?.editorialSummary?.text,
+    reviews: recentReviews,
+  });
 
-      const generatePromise = ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        store: false,
-        tools: [{ type: 'google_search' }],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-        },
-        generation_config: {
-          thinking_level: 'low',
-        },
-      });
-
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Grounding timeout')), 5500)
-      );
-
-      const response: any = await Promise.race([generatePromise, timeoutPromise]);
-      if (response && response.output_text) {
-        const parsed = parseJsonSafely(response.output_text);
-        if (parsed && Array.isArray(parsed.recentReviews) && parsed.recentReviews.length > 0) {
-          recentReviews = parsed.recentReviews;
-          if (parsed.exactGoogleRating && typeof parsed.exactGoogleRating === 'number') {
-            liveGoogleRating = Number(parsed.exactGoogleRating.toFixed(1));
-          }
-          if (parsed.exactReviewsCount && typeof parsed.exactReviewsCount === 'number') {
-            liveGoogleReviewsCount = Number(parsed.exactReviewsCount);
-          }
-        }
-      }
-    } catch (err: any) {
-      console.warn('Gemini search grounding for reviews error:', err?.message);
-    }
-  }
-
-  // 5. Build full menu data
   const menuData = {
     restaurantId: restaurantId || `rest-${cleanName.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-    restaurantName: googleDetails?.displayName?.text || cleanName,
+    restaurantName: resolvedName,
     restaurantNameVi: cleanName,
     currencyBase: cleanCurrency,
-    source: googleDetails ? 'google_places_live' : (recentReviews.length > 0 ? 'google_grounding_live' : 'curated_database'),
+    items: extracted.items,
+    menuStatus: extracted.menuStatus,
+    summaryEs: extracted.summaryEs || googleDetails?.editorialSummary?.text || '',
+    websiteUri: googleDetails?.websiteUri || undefined,
+    sources: extracted.sources,
+    source: extracted.items.length > 0
+      ? 'google_grounding_live'
+      : googleDetails
+      ? 'google_places_live'
+      : 'curated_database',
     lastUpdated: new Date().toISOString().split('T')[0],
     photos: distinctPhotos,
     recentReviews,
     googleRating: liveGoogleRating,
     googleReviewsCount: liveGoogleReviewsCount,
-    tipsForOrdering: [
-      'Pide las bebidas y platos principales juntos para agilizar el servicio.',
-      `Consulta si el local acepta tarjeta o prefiere pago en efectivo (${cleanCurrency}).`,
-      'Pregunta al personal por la especialidad del día o el plato más recomendado de la casa.',
-    ],
   };
 
-  // Cache response
   restaurantMenuCache.set(cacheKey, {
     timestamp: now,
     data: menuData,
@@ -2970,7 +3562,7 @@ Return a strictly valid JSON object:
   return res.json({
     success: true,
     data: menuData,
-    source: 'live_google_details',
+    source: extracted.items.length > 0 ? 'live_menu_extracted' : 'live_google_details',
   });
 });
 
@@ -3148,10 +3740,98 @@ app.get('/api/tts', async (req, res) => {
 
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
+
+    // Vite 8 still injects /@vite/client even when server.hmr/ws are disabled,
+    // which attempts a doomed WebSocket to port 24678 in middleware mode.
+    // Serve a clean WebSocket-free client shim preserving CSS & HMR context exports.
+    if (disableHmr) {
+      const NO_HMR_VITE_CLIENT = `
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if ("document" in globalThis) {
+  document.querySelectorAll("style[data-vite-dev-id]").forEach((el) => {
+    sheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+}
+let lastInsertedStyle;
+export function updateStyle(id, content) {
+  if (typeof document === "undefined" || linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement("style");
+    style.setAttribute("type", "text/css");
+    style.setAttribute("data-vite-dev-id", id);
+    style.textContent = content;
+    if (!lastInsertedStyle) {
+      document.head.appendChild(style);
+      setTimeout(() => { lastInsertedStyle = undefined; }, 0);
+    } else {
+      lastInsertedStyle.insertAdjacentElement("afterend", style);
+    }
+    lastInsertedStyle = style;
+  } else {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  if (typeof document === "undefined") return;
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll(\`link[rel="stylesheet"][data-vite-dev-id="\${CSS.escape(id)}"]\`).forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    decline: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== "." && url[0] !== "/") return url;
+  const pathname = url.replace(/[?#].*$/, "");
+  const { search, hash } = new URL(url, "http://vite.dev");
+  return \`\${pathname}?\${queryToInject}\${search ? "&" + search.slice(1) : ""}\${hash || ""}\`;
+}
+const BaseHTMLElement = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
+export class ErrorOverlay extends BaseHTMLElement {}
+`;
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(NO_HMR_VITE_CLIENT);
+      });
+    }
+
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: disableHmr ? false : { server: httpServer },
+        ws: disableHmr ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -3163,7 +3843,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }

@@ -1,42 +1,33 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   UtensilsCrossed,
-  Star,
   MapPin,
   Volume2,
-  Navigation,
   Plus,
   Check,
   Search,
   Crosshair,
-  Sparkles,
-  ChevronDown,
-  ChevronUp,
   X,
   Map as MapIcon,
   List,
-  RefreshCw,
-  Globe,
   BookOpen,
-  ExternalLink,
   ShieldAlert,
-  Clock,
+  Loader2,
+  ChevronDown,
+  ExternalLink,
 } from 'lucide-react';
 import {
   RestaurantItem,
   BudgetPreference,
   CuisineFilterType,
-  RestaurantSortOption,
   ExchangeRatesData,
   CurrencyCode,
 } from '../types';
-import { getCurrencyInfo } from '../utils/currencyUtils';
 import { RAW_RESTAURANTS_DATA } from '../data/restaurants';
 import { CountryProfile } from '../data/countries';
 import {
-  calculateHomeToLocalRate,
-  formatLocalCurrency,
+  findNearestCityInCountry,
   isGoogleMapsAllowedForCountry,
 } from '../utils/countryUtils';
 import { speakLocalLanguage } from '../utils/speechSynthesis';
@@ -44,22 +35,18 @@ import {
   filterStrictRestaurants,
   sortRestaurants,
   matchesCuisineFilter,
+  matchesRestaurantSearchQuery,
+  getRestaurantSearchRelevance,
+  normalizeSearchText,
   CUISINE_OPTIONS_CONFIG,
-  BUDGET_TIER_CONFIG,
 } from '../utils/restaurantAlgorithm';
-import { checkRestaurantOpenStatus, formatFullOpeningHours } from '../utils/openingHours';
+import { checkRestaurantOpenStatus } from '../utils/openingHours';
 import { useScrollLock } from '../hooks/useScrollLock';
-import { RestaurantMap, getRestaurantTheme } from './RestaurantMap';
-import { EditorialBanner } from './EditorialBanner';
-import { EDITORIAL_IMAGES } from '../utils/editorialImages';
+import { RestaurantMap } from './RestaurantMap';
 import { RestaurantMenuModal } from './RestaurantMenuModal';
 import { CitySelectionModal } from './CitySelectionModal';
 import { useItineraryState } from '../utils/useItineraryState';
-import {
-  getRobustBrowserGeolocation,
-  getSmartGeolocation,
-  watchSmartGeolocation,
-} from '../utils/geolocation';
+import { getRobustBrowserGeolocation, getSmartGeolocation } from '../utils/geolocation';
 import { CITY_COORDINATES_MAP, VietnamCityDestination } from '../data/cities';
 
 interface RestaurantFinderProps {
@@ -79,1232 +66,928 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
   isOnline,
   itineraryState,
   selectedCountry,
-  onNavigateToItinerary,
-  onToggleOnlineMode,
   onNavigateToAllergies,
   onOpenPermissionsModal,
   selectedCurrency = 'EUR',
 }) => {
   const defaultCityName = selectedCountry.cities[0]?.name || selectedCountry.capital;
-  // Budget & Filter State
-  const [budgetPref, setBudgetPref] = useState<BudgetPreference>('all');
-  const [cuisineFilter, setCuisineFilter] = useState<CuisineFilterType>('all');
-  const [onlyOpenNow, setOnlyOpenNow] = useState<boolean>(false);
-  const [selectedCity, setSelectedCity] = useState<string>(defaultCityName);
-  const [sortOption, setSortOption] = useState<RestaurantSortOption>('algorithm');
-  const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Reset city and selected restaurant when country changes
+  // Core streamlined state
+  const [selectedCity, setSelectedCity] = useState<string>(defaultCityName);
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [activeQuery, setActiveQuery] = useState<string>('');
+  const [cuisineFilter, setCuisineFilter] = useState<CuisineFilterType>('all');
+  const [budgetPref, setBudgetPref] = useState<BudgetPreference>('all');
+  const [onlyOpenNow, setOnlyOpenNow] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<'map' | 'list'>('list');
+
+  const [selectedRestaurant, setSelectedRestaurant] = useState<RestaurantItem | null>(null);
+  const [viewingMenuRestaurant, setViewingMenuRestaurant] = useState<RestaurantItem | null>(null);
+  const [showAddToItineraryModal, setShowAddToItineraryModal] = useState<RestaurantItem | null>(null);
+  const [selectedDayIdForAdd, setSelectedDayIdForAdd] = useState<string>('');
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('Almuerzo 13:00');
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // City selection & GPS state
+  const [isCityModalOpen, setIsCityModalOpen] = useState<boolean>(false);
+  const [cityModalReason, setCityModalReason] = useState<string | null>(null);
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  const [isLocating, setIsLocating] = useState<boolean>(false);
+
+  // Live restaurant search results (Places API or Web-Grounded Gemini)
+  const [liveRestaurants, setLiveRestaurants] = useState<RestaurantItem[]>([]);
+  const [liveSources, setLiveSources] = useState<Array<{ title?: string; url: string }>>([]);
+  const [liveQueryKey, setLiveQueryKey] = useState<string>('');
+  const [isLoadingLive, setIsLoadingLive] = useState<boolean>(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
+  useScrollLock(Boolean(showAddToItineraryModal));
+
+  // Reset cleanly when country changes
   useEffect(() => {
     setSelectedCity(selectedCountry.cities[0]?.name || selectedCountry.capital);
+    setSearchInput('');
+    setActiveQuery('');
+    setCuisineFilter('all');
+    setBudgetPref('all');
+    setOnlyOpenNow(false);
     setSelectedRestaurant(null);
-    setSearchQuery('');
     setLiveRestaurants([]);
-  }, [selectedCountry.code]);
+    setLiveSources([]);
+    setLiveQueryKey('');
+    setLiveError(null);
+    setUserCoords(null);
+  }, [selectedCountry.code, selectedCountry.capital, selectedCountry.cities]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3200);
+  }, []);
 
   const cityCoordsLookup = useMemo(() => {
-    const map: Record<string, { lat: number; lng: number; zoom: number }> = selectedCountry.isVietnamLegacy
-      ? { ...CITY_COORDINATES_MAP }
-      : {};
+    const map: Record<string, { lat: number; lng: number; zoom: number }> =
+      selectedCountry.isVietnamLegacy ? { ...CITY_COORDINATES_MAP } : {};
     for (const c of selectedCountry.cities) {
       map[c.name] = { lat: c.lat, lng: c.lng, zoom: 13 };
     }
     return map;
   }, [selectedCountry]);
 
-  const handleSelectCity = useCallback((city: string) => {
-    setSelectedCity(city);
-    setSelectedRestaurant(null);
-  }, []);
-
-  const [selectedRestaurant, setSelectedRestaurant] = useState<RestaurantItem | null>(null);
-  const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'map' | 'list'>('map');
-
-  // Modal states
-  const [showAddToItineraryModal, setShowAddToItineraryModal] = useState<RestaurantItem | null>(null);
-  useScrollLock(Boolean(showAddToItineraryModal));
-  const [viewingMenuRestaurant, setViewingMenuRestaurant] = useState<RestaurantItem | null>(null);
-  const [menuModalInitialTab, setMenuModalInitialTab] = useState<'dishes' | 'photos' | 'reviews' | 'tips'>('dishes');
-  const [menuModalInitialPhotoCategory, setMenuModalInitialPhotoCategory] = useState<'all' | 'menu_board' | 'bill' | 'dish' | 'atmosphere'>('all');
-
-  const handleOpenMenuModal = useCallback((
-    restaurant: RestaurantItem,
-    tab: 'dishes' | 'photos' | 'reviews' | 'tips' = 'dishes',
-    photoCategory: 'all' | 'menu_board' | 'bill' | 'dish' | 'atmosphere' = 'all'
-  ) => {
-    setViewingMenuRestaurant(restaurant);
-    setMenuModalInitialTab(tab);
-    setMenuModalInitialPhotoCategory(photoCategory);
-  }, []);
-
-  const [selectedDayIdForAdd, setSelectedDayIdForAdd] = useState<string>('');
-  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('Almuerzo 13:00');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Manual City Selection Modal State
-  const [isCityModalOpen, setIsCityModalOpen] = useState<boolean>(false);
-  const [cityModalReason, setCityModalReason] = useState<string | null>(null);
-
-  // Quality Rating Filter: always strictly active (>=4.5★ & >=10 reviews)
-  const strictRatingFilter = true;
-
-  // Geolocation State
-  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
-  const [isLocating, setIsLocating] = useState<boolean>(false);
-  const [isLiveTracking, setIsLiveTracking] = useState<boolean>(false);
-  const stopWatchRef = useRef<(() => void) | null>(null);
-
-  // Clean up live watch on unmount
-  useEffect(() => {
-    return () => {
-      if (stopWatchRef.current) {
-        stopWatchRef.current();
-        stopWatchRef.current = null;
-      }
+  const fallbackCenter = useMemo(() => {
+    const firstCity = selectedCountry.cities[0];
+    return {
+      lat: firstCity?.lat ?? 35.6762,
+      lng: firstCity?.lng ?? 139.6503,
     };
-  }, []);
+  }, [selectedCountry.cities]);
 
-  // Live online Google Places search state
-  const [liveRestaurants, setLiveRestaurants] = useState<RestaurantItem[]>([]);
-  const [isSearchingOnline, setIsSearchingOnline] = useState<boolean>(false);
-  const [liveSearchError, setLiveSearchError] = useState<string | null>(null);
+  const mapCenter = useMemo(() => {
+    if (selectedCity === 'Cerca de mí' && userCoords) {
+      return { lat: userCoords.lat, lng: userCoords.lng, zoom: 14 };
+    }
+    const preset = cityCoordsLookup[selectedCity];
+    if (preset) return preset;
+    return { lat: fallbackCenter.lat, lng: fallbackCenter.lng, zoom: 12 };
+  }, [selectedCity, userCoords, cityCoordsLookup, fallbackCenter]);
 
-  // Trigger toast notification
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 3000);
-  }, []);
+  const allowGoogleMaps = isGoogleMapsAllowedForCountry(selectedCountry);
 
-  // Handle manual city selection from modal
-  const handleSelectCityFromModal = useCallback(
-    (city: VietnamCityDestination) => {
-      if (stopWatchRef.current) {
-        stopWatchRef.current();
-        stopWatchRef.current = null;
+  // Translate dropdown cuisine filter into a search hint when user selects a cuisine without typing
+  const cuisineSearchTerm = useMemo(() => {
+    if (activeQuery.trim()) return activeQuery.trim();
+    switch (cuisineFilter) {
+      case 'vegetarian':
+        return 'vegano vegetariano';
+      case 'seafood':
+        return 'marisco pescado';
+      case 'cafe':
+        return 'café especialidad postres';
+      case 'western':
+        return 'occidental pizza bistró';
+      case 'street_food':
+        return 'street food comida callejera';
+      default:
+        return '';
+    }
+  }, [activeQuery, cuisineFilter]);
+
+  const expectedLiveKey = `${selectedCountry.code}|${selectedCity}|${cuisineSearchTerm.toLowerCase()}`;
+
+  // Fetch live restaurants (Places API or Gemini Web Search Grounding) when online
+  const fetchLiveRestaurants = useCallback(
+    async (
+      city: string,
+      query: string,
+      requestKey: string,
+      coords?: { lat: number; lng: number } | null
+    ) => {
+      if (!isOnline) return;
+      // For Vietnam default view with no query, use instant curated offline catalog without waiting on network
+      if (!allowGoogleMaps && !query.trim()) {
+        setLiveRestaurants([]);
+        setLiveSources([]);
+        setLiveQueryKey('');
+        return;
       }
-      setIsLiveTracking(false);
-      setSelectedCity(city.name);
-      setUserCoords({ lat: city.lat, lng: city.lng, accuracy: 25 });
-      setSelectedRestaurant(null);
-      setSortOption('algorithm');
+
+      setIsLoadingLive(true);
+      setLiveError(null);
       try {
-        localStorage.setItem('vietnam_travel_selected_city', city.name);
-      } catch {}
-      showToast(`📍 Ubicación ajustada a ${city.name}. Buscador y mapa centrados.`);
-      setIsCityModalOpen(false);
-      setCityModalReason(null);
-    },
-    [showToast]
-  );
+        const targetCoords = coords || cityCoordsLookup[city] || fallbackCenter;
 
-  // Toggle continuous real-time live GPS tracking
-  const toggleLiveTracking = useCallback(() => {
-    // If active, pause
-    if (isLiveTracking) {
-      if (stopWatchRef.current) {
-        stopWatchRef.current();
-        stopWatchRef.current = null;
-      }
-      setIsLiveTracking(false);
-      showToast('⏸️ Rastreo en tiempo real pausado.');
-      return;
-    }
-
-    if (stopWatchRef.current) {
-      stopWatchRef.current();
-      stopWatchRef.current = null;
-    }
-
-    showToast('🛰️ Conectando sensor GPS en tiempo real...');
-    setIsLocating(true);
-
-    const stopFn = watchSmartGeolocation(
-      (result) => {
-        setIsLocating(false);
-        setIsLiveTracking(true);
-        const { coords, isInsideVietnam, closestCity, distanceToVietnamKm } = result;
-
-        // Set user coordinates regardless of country
-        setUserCoords({ lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy });
-
-        if (isInsideVietnam) {
-          setSelectedCity('Cerca de mí');
-          setSortOption('distance');
-          const acc = coords.accuracy ? `(±${Math.round(coords.accuracy)}m)` : '';
-          showToast(`📍 Posición en tiempo real actualizada en ${closestCity || 'Vietnam'} ${acc}`);
-        } else {
-          showToast(`🛰️ GPS en tiempo real activo: ${coords.latitude.toFixed(3)}°N, ${coords.longitude.toFixed(3)}°E (a ${distanceToVietnamKm.toLocaleString()} km de Vietnam).`);
-        }
-      },
-      (error) => {
-        setIsLocating(false);
-        setIsLiveTracking(false);
-        if (stopWatchRef.current) {
-          stopWatchRef.current();
-          stopWatchRef.current = null;
-        }
-
-        const isIframe = typeof window !== 'undefined' && window.self !== window.top;
-        if (error.code === 'PERMISSION_DENIED') {
-          setCityModalReason(
-            isIframe
-              ? 'El visor de AI Studio bloquea el GPS por seguridad en iframe. Abre la app en el navegador directo para activar la antena GPS en tiempo real o selecciona tu ciudad:'
-              : 'Permiso de ubicación no concedido en el navegador. Revisa los permisos o elige tu ciudad en el modal:'
-          );
-          setIsCityModalOpen(true);
-        } else {
-          showToast(`Aviso GPS: ${error.message}`);
-        }
-      }
-    );
-
-    stopWatchRef.current = stopFn;
-  }, [isLiveTracking, showToast]);
-
-  // Dynamic filter thresholds
-  const minRatingThreshold = strictRatingFilter ? 4.5 : 4.0;
-  const minReviewsThreshold = strictRatingFilter ? 10 : 5;
-
-  const baseRawRestaurants = useMemo(
-    () => (selectedCountry.isVietnamLegacy ? RAW_RESTAURANTS_DATA : selectedCountry.starterRestaurants),
-    [selectedCountry]
-  );
-
-  // Quality filter for offline curated dataset
-  const { filtered: approvedRestaurants } = useMemo(() => {
-    return filterStrictRestaurants(baseRawRestaurants, minRatingThreshold, minReviewsThreshold);
-  }, [baseRawRestaurants, minRatingThreshold, minReviewsThreshold]);
-
-  // Live Online Google Places fetching when in online mode
-  useEffect(() => {
-    if (!isOnline) {
-      setLiveRestaurants([]);
-      setIsSearchingOnline(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    setIsSearchingOnline(true);
-    setLiveSearchError(null);
-
-    const cityCoord = cityCoordsLookup[selectedCity] || selectedCountry.cities[0];
-
-    const timer = setTimeout(async () => {
-      try {
-        const response = await fetch('/api/restaurants/search', {
+        const resp = await fetch('/api/restaurants/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            query: searchQuery,
-            city: selectedCity,
+            query: query.trim(),
+            city,
+            lat: targetCoords.lat,
+            lng: targetCoords.lng,
             countryCode: selectedCountry.code,
             countryName: selectedCountry.nameEs,
             currencyCode: selectedCountry.currency.code,
-            lat: userCoords?.lat ?? cityCoord?.lat,
-            lng: userCoords?.lng ?? cityCoord?.lng,
           }),
-          signal: controller.signal,
         });
-
-        const data = await response.json().catch(() => null);
-        if (response.status === 429 || data?.quotaExceeded) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-        }
-
-        if (!response.ok) {
-          throw new Error('Error al conectar con la búsqueda en vivo');
-        }
-
-        if (data && data.success && Array.isArray(data.restaurants)) {
-          setLiveRestaurants(data.restaurants);
+        const json = await resp.json();
+        if (resp.ok && json.success && Array.isArray(json.restaurants)) {
+          setLiveRestaurants(json.restaurants);
+          setLiveSources(Array.isArray(json.sources) ? json.sources : []);
+          setLiveQueryKey(requestKey);
         } else {
           setLiveRestaurants([]);
+          setLiveSources([]);
+          setLiveQueryKey('');
+          if (query.trim()) {
+            setLiveError(json.error || 'No se pudieron cargar resultados en vivo; mostrando catálogo guardado.');
+          }
         }
-      } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          console.warn('Live restaurant fetch failed:', err?.message);
-          setLiveSearchError('Búsqueda online no disponible momentáneamente. Usando catálogo local.');
+      } catch {
+        setLiveRestaurants([]);
+        setLiveSources([]);
+        setLiveQueryKey('');
+        if (query.trim()) {
+          setLiveError('Sin conexión para buscar en vivo; mostrando catálogo guardado.');
         }
       } finally {
-        setIsSearchingOnline(false);
+        setIsLoadingLive(false);
       }
-    }, searchQuery.trim() ? 350 : 20);
+    },
+    [
+      isOnline,
+      allowGoogleMaps,
+      cityCoordsLookup,
+      fallbackCenter,
+      selectedCountry.code,
+      selectedCountry.nameEs,
+      selectedCountry.currency.code,
+    ]
+  );
 
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [isOnline, searchQuery, selectedCity, userCoords?.lat, userCoords?.lng, selectedCountry.code]);
-
-  // Count how many matching venues were excluded by strict quality filter
-  const hiddenMatchingCount = useMemo(() => {
-    if (!strictRatingFilter) return 0;
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return 0;
-
-    let count = 0;
-    // Check in raw curated offline
-    RAW_RESTAURANTS_DATA.forEach((r) => {
-      const isLowQuality = r.rating < 4.5 || r.reviewsCount < 10;
-      if (isLowQuality) {
-        const matches =
-          r.name.toLowerCase().includes(q) ||
-          r.nameVi.toLowerCase().includes(q) ||
-          r.specialties.some((s) => s.toLowerCase().includes(q)) ||
-          r.mustOrderDish.toLowerCase().includes(q) ||
-          r.description.toLowerCase().includes(q);
-        if (matches) count++;
-      }
-    });
-
-    // Check in live online results
-    liveRestaurants.forEach((r) => {
-      if (r.rating < 4.5 || r.reviewsCount < 10) {
-        const matches =
-          r.name.toLowerCase().includes(q) ||
-          r.nameVi.toLowerCase().includes(q) ||
-          r.mustOrderDish.toLowerCase().includes(q);
-        if (matches) count++;
-      }
-    });
-
-    return count;
-  }, [strictRatingFilter, searchQuery, liveRestaurants]);
-
-  // Combined Pool: In Online mode, displays all live Google Places results + enriched curated highlights
-  const displayPool = useMemo(() => {
-    const hasSearch = searchQuery.trim().length > 0;
-
-    // OFFLINE MODE: filter offline catalog
+  // Auto-fetch when city, submitted query, cuisine filter (when online & non-legacy or explicit), or online status changes
+  useEffect(() => {
     if (!isOnline) {
-      const sourceList = hasSearch ? baseRawRestaurants : approvedRestaurants;
-      return sourceList.filter((restaurant) => {
-        if (hasSearch) {
-          const q = searchQuery.toLowerCase().trim();
-          const matchesName =
-            restaurant.name.toLowerCase().includes(q) ||
-            restaurant.nameVi.toLowerCase().includes(q);
-          const matchesSpecialties = restaurant.specialties.some((s) => s.toLowerCase().includes(q));
-          const matchesMustOrder = restaurant.mustOrderDish.toLowerCase().includes(q);
-          const matchesDistrict = restaurant.district.toLowerCase().includes(q);
-          const matchesDesc = restaurant.description.toLowerCase().includes(q);
+      setLiveRestaurants([]);
+      setLiveSources([]);
+      setLiveQueryKey('');
+      return;
+    }
+    const shouldFetchLive =
+      allowGoogleMaps || Boolean(activeQuery.trim());
+    if (!shouldFetchLive) {
+      setLiveRestaurants([]);
+      setLiveSources([]);
+      setLiveQueryKey('');
+      return;
+    }
+    fetchLiveRestaurants(
+      selectedCity,
+      cuisineSearchTerm,
+      expectedLiveKey,
+      selectedCity === 'Cerca de mí' ? userCoords : null
+    );
+  }, [
+    isOnline,
+    allowGoogleMaps,
+    selectedCity,
+    activeQuery,
+    cuisineSearchTerm,
+    expectedLiveKey,
+    userCoords,
+    fetchLiveRestaurants,
+  ]);
 
-          if (!matchesName && !matchesSpecialties && !matchesMustOrder && !matchesDistrict && !matchesDesc) {
-            return false;
-          }
+  // Instant typed filter + merged local/live restaurant pool
+  const effectiveTypedQuery = searchInput.trim() || activeQuery.trim();
+  const hasFreshLiveResults =
+    isOnline && liveRestaurants.length > 0 && liveQueryKey === expectedLiveKey;
 
-          // If manual search query is typed and matches, let it through even if in another city
-          if (selectedCity !== 'Todo Vietnam' && selectedCity !== 'Cerca de mí') {
-            if (restaurant.city === selectedCity) return true;
-            return matchesName;
-          }
-          return true;
-        }
+  const baseRestaurants = useMemo(() => {
+    const localCatalog = selectedCountry.isVietnamLegacy
+      ? RAW_RESTAURANTS_DATA
+      : selectedCountry.starterRestaurants;
 
-        if (
-          selectedCity !== 'Todo Vietnam' &&
-          selectedCity !== 'Cerca de mí' &&
-          restaurant.city !== selectedCity
-        ) {
-          return false;
-        }
+    const cityScopedLocal =
+      !selectedCity || selectedCity.startsWith('Todo ') || selectedCity === 'Cerca de mí'
+        ? localCatalog
+        : (() => {
+            const exact = localCatalog.filter(
+              (r) => r.city.toLowerCase() === selectedCity.toLowerCase()
+            );
+            return exact.length > 0 ? exact : localCatalog;
+          })();
 
-        return true;
-      });
+    if (hasFreshLiveResults) {
+      // If user explicitly searched in Vietnam, put curated local matches first and append unique live web results
+      if (selectedCountry.isVietnamLegacy && activeQuery.trim()) {
+        const localMatches = cityScopedLocal.filter((r) =>
+          matchesRestaurantSearchQuery(r, activeQuery)
+        );
+        const seen = new Set(localMatches.map((r) => normalizeSearchText(r.name)));
+        const extras = liveRestaurants.filter(
+          (r) => !seen.has(normalizeSearchText(r.name))
+        );
+        return [...localMatches, ...extras];
+      }
+      return liveRestaurants;
     }
 
-    // ONLINE MODE: merge live Google Places results with curated favorites
-    const combined: RestaurantItem[] = [];
-    const seenNames = new Set<string>();
+    return cityScopedLocal;
+  }, [
+    hasFreshLiveResults,
+    liveRestaurants,
+    selectedCountry,
+    selectedCity,
+    activeQuery,
+  ]);
 
-    const normalizeName = (n: string) =>
-      n.toLowerCase().replace(/restaurant|quán|nhà hàng|vietnamese|food|&|cafe|bistro/gi, '').trim();
+  const filteredAndScored = useMemo(() => {
+    const isUsingLocalOnly = !hasFreshLiveResults;
+    const queryForLocalFilter = isUsingLocalOnly
+      ? effectiveTypedQuery
+      : searchInput.trim() && searchInput.trim().toLowerCase() !== activeQuery.trim().toLowerCase()
+      ? searchInput.trim()
+      : '';
 
-    // 1. Add results from Google Places API
-    // When searching manually, keep all matching results (ratings and review counts are clearly displayed on cards)
-    const qualityLive = liveRestaurants.filter((item) => {
-      if (hasSearch) return true;
-      if (item.rating < minRatingThreshold || item.reviewsCount < minReviewsThreshold) {
+    const strictResult = filterStrictRestaurants(
+      baseRestaurants,
+      effectiveTypedQuery ? 0 : 4.2,
+      effectiveTypedQuery ? 1 : 10
+    );
+    const pool = strictResult.filtered.length > 0 ? strictResult.filtered : baseRestaurants;
+
+    const filtered = pool.filter((r) => {
+      if (cuisineFilter !== 'all' && !matchesCuisineFilter(r, cuisineFilter)) {
+        // When live results already came specifically for this cuisine search, keep them
+        if (!(hasFreshLiveResults && !activeQuery.trim())) {
+          return false;
+        }
+      }
+      if (budgetPref === 'budget' && r.priceTier > 1) return false;
+      if (budgetPref === 'moderate' && r.priceTier !== 2) return false;
+      if (budgetPref === 'fine' && r.priceTier < 3) return false;
+
+      if (onlyOpenNow) {
+        if (typeof r.isOpenNow === 'boolean') {
+          if (!r.isOpenNow) return false;
+        } else if (r.openingHours) {
+          if (!checkRestaurantOpenStatus(r.openingHours).isOpen) return false;
+        }
+      }
+
+      if (queryForLocalFilter && !matchesRestaurantSearchQuery(r, queryForLocalFilter)) {
         return false;
       }
       return true;
     });
 
-    qualityLive.forEach((item) => {
-      const key = normalizeName(item.name);
-      if (!seenNames.has(key)) {
-        seenNames.add(key);
-        combined.push(item);
-      }
-    });
-
-    // 2. Add or enrich with curated recommendations (when searching, search entire catalog)
-    const curatedSource = hasSearch ? baseRawRestaurants : approvedRestaurants;
-    curatedSource.forEach((curated) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchesName =
-          curated.name.toLowerCase().includes(q) ||
-          curated.nameVi.toLowerCase().includes(q);
-        const matchesSpecialties = curated.specialties.some((s) => s.toLowerCase().includes(q));
-        const matchesMustOrder = curated.mustOrderDish.toLowerCase().includes(q);
-        const matchesDistrict = curated.district.toLowerCase().includes(q);
-        const matchesDesc = curated.description.toLowerCase().includes(q);
-
-        if (!matchesName && !matchesSpecialties && !matchesMustOrder && !matchesDistrict && !matchesDesc) {
-          return;
-        }
-
-        if (selectedCity !== 'Todo Vietnam' && selectedCity !== 'Cerca de mí') {
-          if (curated.city !== selectedCity && !matchesName) {
-            return;
-          }
-        }
-      } else if (
-        selectedCity !== 'Todo Vietnam' &&
-        selectedCity !== 'Cerca de mí' &&
-        curated.city !== selectedCity
-      ) {
-        return;
-      }
-
-      const key = normalizeName(curated.name);
-      const existingIdx = combined.findIndex((c) => normalizeName(c.name) === key);
-      if (existingIdx >= 0) {
-        // Enrich Google Maps place with curated tips, michelin notes & dish picks
-        combined[existingIdx] = {
-          ...combined[existingIdx],
-          mustOrderDish: curated.mustOrderDish || combined[existingIdx].mustOrderDish,
-          specialties: curated.specialties?.length ? curated.specialties : combined[existingIdx].specialties,
-          travelerTips: curated.travelerTips || combined[existingIdx].travelerTips,
-          michelinGuide: curated.michelinGuide,
-          badgeLabel: curated.badgeLabel || combined[existingIdx].badgeLabel,
-          category: curated.category,
-        };
-      } else {
-        combined.push({
-          ...curated,
-          source: 'offline_curated',
-        });
-      }
-    });
-
-    return combined;
+    const sorted = sortRestaurants(filtered, 'algorithm', budgetPref, userCoords);
+    if (effectiveTypedQuery) {
+      sorted.sort((a, b) => {
+        const relDiff =
+          getRestaurantSearchRelevance(b.restaurant, effectiveTypedQuery) -
+          getRestaurantSearchRelevance(a.restaurant, effectiveTypedQuery);
+        if (relDiff !== 0) return relDiff;
+        return b.breakdown.finalScore - a.breakdown.finalScore;
+      });
+    }
+    return sorted;
   }, [
-    isOnline,
-    approvedRestaurants,
-    liveRestaurants,
-    selectedCity,
-    searchQuery,
-    minRatingThreshold,
-    minReviewsThreshold,
+    baseRestaurants,
+    hasFreshLiveResults,
+    effectiveTypedQuery,
+    searchInput,
+    activeQuery,
+    cuisineFilter,
+    budgetPref,
+    onlyOpenNow,
+    userCoords,
   ]);
 
-  // Algorithmic sorting with budget affinity, cuisine filter and open now filter
-  const sortedScoredEntries = useMemo(() => {
-    let list = displayPool.filter((r) => matchesCuisineFilter(r, cuisineFilter));
-    if (onlyOpenNow) {
-      list = list.filter((r) => checkRestaurantOpenStatus(r.openingHours).isOpen);
+  // Keep selected restaurant synced in map view
+  const activeMapRestaurant = useMemo(() => {
+    if (selectedRestaurant && filteredAndScored.some((e) => e.restaurant.id === selectedRestaurant.id)) {
+      return selectedRestaurant;
     }
-    return sortRestaurants(list, sortOption, budgetPref, userCoords);
-  }, [displayPool, cuisineFilter, onlyOpenNow, sortOption, budgetPref, userCoords]);
+    return filteredAndScored[0]?.restaurant || null;
+  }, [selectedRestaurant, filteredAndScored]);
 
-  // Total count of currently open restaurants in current view pool
-  const openCount = useMemo(() => {
-    const cuisineFiltered = displayPool.filter((r) => matchesCuisineFilter(r, cuisineFilter));
-    return cuisineFiltered.filter((r) => checkRestaurantOpenStatus(r.openingHours).isOpen).length;
-  }, [displayPool, cuisineFilter]);
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setActiveQuery(searchInput.trim());
+  };
 
-  // Base map center for current city/area
-  const currentMapCenter = useMemo(() => {
-    if (userCoords && (selectedCity === 'Cerca de mí' || !cityCoordsLookup[selectedCity])) {
-      return { lat: userCoords.lat, lng: userCoords.lng };
-    }
-    const fallbackCity = selectedCountry.cities[0] || { lat: 35.6762, lng: 139.6503 };
-    return (
-      cityCoordsLookup[selectedCity] || {
-        lat: fallbackCity.lat,
-        lng: fallbackCity.lng,
-        zoom: 13,
-      }
-    );
-  }, [userCoords, selectedCity, cityCoordsLookup, selectedCountry.cities]);
-
-  // Format currency helpers
-  const homeToLocalRate = calculateHomeToLocalRate(
-    ratesData.rates,
-    selectedCurrency,
-    selectedCountry.currency.code,
-    selectedCountry.currency.fallbackRatePerUsd
-  );
-  const currInfo = getCurrencyInfo(selectedCurrency);
-
-  const formatLocalToHome = useCallback(
-    (localAmount: number) => {
-      const val = homeToLocalRate > 0 ? localAmount / homeToLocalRate : 0;
-      if (selectedCurrency === 'JPY') {
-        return `${Math.round(val).toLocaleString('es-ES')} ¥`;
-      }
-      return `${val.toFixed(1)} ${currInfo.symbol}`;
-    },
-    [homeToLocalRate, selectedCurrency, currInfo]
-  );
-
-  // Handle GPS location request with robust browser geolocation and precision filter
-  const handleRequestLocation = useCallback(async () => {
-    if (userCoords && selectedCity === 'Cerca de mí') {
-      setUserCoords(null);
-      setSelectedCity('Sa Pa');
-      setSortOption('algorithm');
-      showToast('📍 Modo GPS desactivado. Mostrando restaurantes de Sa Pa.');
-      return;
-    }
-
+  const handleRequestLocation = async () => {
     setIsLocating(true);
-    showToast('🛰️ Leyendo coordenadas GPS con filtro de precisión...');
-
     try {
-      // Robust browser API call with precision filter
-      const res = await getRobustBrowserGeolocation({ maxAccuracyMeters: 2500, timeoutMs: 7000 });
-      setIsLocating(false);
-
-      if (res.success) {
-        const { coords, isInsideVietnam, closestPoi, distanceToClosestPoiKm, closestCity, distanceToVietnamKm } = res.data;
-        setUserCoords({ lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy });
-
-        if (isInsideVietnam) {
+      const gps = await getRobustBrowserGeolocation({ timeoutMs: 6000 });
+      if (gps.success && gps.data) {
+        const { latitude, longitude, accuracy } = gps.data.coords;
+        setUserCoords({ lat: latitude, lng: longitude, accuracy });
+        const nearest = findNearestCityInCountry(selectedCountry, latitude, longitude);
+        if (nearest && nearest.distanceKm <= 80) {
           setSelectedCity('Cerca de mí');
-          setSortOption('distance');
-          const cityName = closestCity || closestPoi.city || 'Sa Pa';
-          const accInfo = coords.accuracy ? ` (±${Math.round(coords.accuracy)}m)` : '';
-          showToast(
-            `📍 GPS exacto fijado en ${cityName}${accInfo} • Cerca de ${closestPoi.nameEs} (${distanceToClosestPoiKm} km). Ordenado por cercanía.`
-          );
+          showToast(`Mostrando restaurantes cerca de ${nearest.cityName}`);
         } else {
-          // User is outside Vietnam -> User coords are set so blue dot is visible!
-          showToast(
-            `🛰️ GPS detectado en ${coords.latitude.toFixed(3)}°N, ${coords.longitude.toFixed(3)}°E (a ${distanceToVietnamKm.toLocaleString()} km de Vietnam). Punto azul activo en mapa.`
-          );
+          setSelectedCity('Cerca de mí');
+          showToast('Ubicación actualizada');
         }
+        return;
+      }
+      const fallback = await getSmartGeolocation();
+      if (fallback.success && fallback.data) {
+        setUserCoords({
+          lat: fallback.data.coords.latitude,
+          lng: fallback.data.coords.longitude,
+        });
+        setSelectedCity('Cerca de mí');
+        showToast('Ubicación aproximada detectada');
       } else {
-        // Failed exact reading or failed precision filter
-        const err = res.error;
-        if (err.rawCoords) {
-          setUserCoords({ lat: err.rawCoords.latitude, lng: err.rawCoords.longitude, accuracy: err.rawCoords.accuracy });
-        }
-        let reason = 'No se pudo obtener la posición GPS exacta del navegador.';
-        if (err.code === 'LOW_ACCURACY') {
-          reason = `🛰️ Precisión GPS moderada (±${err.accuracy}m). Se ha fijado tu punto aproximado en el mapa. Si prefieres afinarlo a tu ciudad actual, selecciónala:`;
-        } else if (err.code === 'PERMISSION_DENIED') {
-          reason = 'Permiso de ubicación no concedido en el navegador o bloqueado por el visor web. Selecciona manualmente tu ciudad:';
-        } else if (err.code === 'POSITION_UNAVAILABLE' || err.code === 'TIMEOUT') {
-          reason = 'Señal satelital no disponible o tiempo de espera agotado. Elige tu ciudad para ajustar el mapa y buscador:';
-        }
-
-        setCityModalReason(reason);
+        setCityModalReason('No pudimos obtener tu GPS. Elige una ciudad manualmente.');
         setIsCityModalOpen(true);
-        showToast('📍 Abre el selector manual para ajustar tu ciudad.');
       }
     } catch {
-      setIsLocating(false);
-      setCityModalReason('No se pudo conectar al sensor GPS del navegador. Elige tu ciudad actual:');
+      setCityModalReason('No pudimos obtener tu GPS. Elige una ciudad manualmente.');
       setIsCityModalOpen(true);
+    } finally {
+      setIsLocating(false);
     }
-  }, [userCoords, selectedCity, showToast]);
+  };
 
-  // Handle selecting a restaurant and optionally scrolling to the map (toggle off if clicked again)
-  const handleSelectRestaurant = useCallback(
-    (restaurant: RestaurantItem, scrollToMap: boolean = false) => {
-      setSelectedRestaurant((prev) => (prev?.id === restaurant.id ? null : restaurant));
-      if (scrollToMap) {
-        const mapSection = document.getElementById('restaurant-map-section');
-        if (mapSection) {
-          mapSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }
-    },
-    []
-  );
+  const handleSelectCityFromModal = (city: VietnamCityDestination) => {
+    setSelectedCity(city.name);
+    setSelectedRestaurant(null);
+    setIsCityModalOpen(false);
+    setCityModalReason(null);
+  };
 
-  // Handle Add to Itinerary
-  const handleConfirmAddToItinerary = () => {
-    if (!showAddToItineraryModal) return;
+  const handleOpenItineraryModal = (restaurant: RestaurantItem) => {
+    setShowAddToItineraryModal(restaurant);
     const activePlan = itineraryState.activePlan;
-    if (!activePlan || activePlan.days.length === 0) {
-      showToast('Crea un itinerario primero en la pestaña "Itinerario"');
-      setShowAddToItineraryModal(null);
-      return;
+    if (activePlan && activePlan.days.length > 0) {
+      setSelectedDayIdForAdd(activePlan.days[0].id);
     }
+  };
 
-    const dayId = selectedDayIdForAdd || activePlan.days[0].id;
-    const targetDay = activePlan.days.find((d) => d.id === dayId) || activePlan.days[0];
-    const notes = `🍽️ Recomendación: ${showAddToItineraryModal.mustOrderDish} | 📍 ${showAddToItineraryModal.address}`;
-
+  const handleConfirmAddToItinerary = () => {
+    if (!showAddToItineraryModal || !selectedDayIdForAdd || !itineraryState.activePlan) return;
     itineraryState.addCustomStopToDay(
-      activePlan.id,
-      targetDay.id,
-      `${showAddToItineraryModal.name} (${showAddToItineraryModal.nameVi})`,
+      itineraryState.activePlan.id,
+      selectedDayIdForAdd,
+      showAddToItineraryModal.name,
       selectedTimeSlot,
-      showAddToItineraryModal.avgPriceVnd,
-      notes
+      showAddToItineraryModal.avgPriceVnd || 0,
+      `${showAddToItineraryModal.district} · ${showAddToItineraryModal.mustOrderDish}`
     );
-
-    showToast(`¡Añadido al Día ${targetDay.dayNumber}!`);
+    showToast(`Añadido "${showAddToItineraryModal.name}" a tu itinerario`);
     setShowAddToItineraryModal(null);
   };
 
-  const toggleExpandCard = (id: string) => {
-    setExpandedCardId((prev) => (prev === id ? null : id));
+  const hasActiveFilters =
+    cuisineFilter !== 'all' ||
+    budgetPref !== 'all' ||
+    onlyOpenNow ||
+    activeQuery.length > 0 ||
+    searchInput.trim().length > 0;
+
+  const getPriceLabel = (tier: number) => '€'.repeat(Math.min(3, Math.max(1, tier)));
+
+  const getOpenLabel = (r: RestaurantItem): { text: string; isOpen: boolean } | null => {
+    if (typeof r.isOpenNow === 'boolean') {
+      return { text: r.isOpenNow ? 'Abierto' : 'Cerrado', isOpen: r.isOpenNow };
+    }
+    if (r.openingHours) {
+      const status = checkRestaurantOpenStatus(r.openingHours);
+      return { text: status.isOpen ? 'Abierto' : 'Cerrado', isOpen: status.isOpen };
+    }
+    return null;
   };
 
-  const renderRestaurantDetails = (r: RestaurantItem) => {
-    const services: string[] = [];
-    if (r.hasAirConditioning) services.push('Aire acondicionado');
-    services.push(r.isCashOnly ? 'Solo efectivo' : 'Acepta tarjeta');
-    if (r.grabFoodDelivery) services.push('GrabFood');
-    if (r.michelinGuide) services.push(`Guía Michelin (${r.michelinGuide})`);
+  const renderRestaurantCard = (restaurant: RestaurantItem, index: number, isMapSelected = false) => {
+    const openInfo = getOpenLabel(restaurant);
+    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+      `${restaurant.name} ${restaurant.address || restaurant.city || selectedCountry.nameEs}`.trim()
+    )}`;
+    const summaryLine = restaurant.description || restaurant.mustOrderDish;
 
     return (
-      <div className="pt-3 border-t border-[#E3E8E5] text-xs text-[#4E635D] space-y-2.5 animate-fade-in">
-        {r.description &&
-          !r.description.includes('tiempo real en Google Maps') &&
-          !r.description.includes('reseñas verificadas') && (
-            <p className="leading-relaxed text-[#11221E]">{r.description}</p>
-          )}
-
-        {r.openingHours && (
-          <div className="flex items-start gap-2">
-            <Clock className="w-3.5 h-3.5 text-[#0F6251] shrink-0 mt-0.5" />
-            <div>
-              <strong className="text-[#11221E] font-semibold mr-1">Horario:</strong>
-              <span>{formatFullOpeningHours(r.openingHours)}</span>
+      <article
+        key={restaurant.id}
+        className={`p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#1A1A1E] border transition-all flex flex-col justify-between gap-3.5 shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none ${
+          isMapSelected
+            ? 'border-[#E5484D] dark:border-[#F06469] ring-1 ring-[#E5484D]/20 dark:ring-[#F06469]/25'
+            : 'border-[#ECECF0] dark:border-[#2B2B33] hover:border-[#D4D4DC] dark:hover:border-[#3A3A44]'
+        }`}
+      >
+        <div className="space-y-2.5">
+          {/* Row 1: Rank + Name + Audio */}
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-8 h-8 rounded-full flex items-center justify-center font-sans font-bold text-xs shrink-0 mt-0.5 tabular-nums ${
+                index === 0
+                  ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                  : 'bg-[#F3F3F5] dark:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] border border-[#E7E7EC] dark:border-[#2B2B33]'
+              }`}
+            >
+              {index + 1}
             </div>
-          </div>
-        )}
 
-        <div className="text-xs text-[#4E635D]">
-          <strong className="text-[#11221E] font-semibold mr-1">Servicios:</strong>
-          <span>{services.join(' · ')}</span>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-display font-bold text-base sm:text-[17px] text-[#18181B] dark:text-[#F4F4F5] leading-snug tracking-tight">
+                {restaurant.name}
+              </h3>
+
+              {/* Single Clean Zero-Pill Metadata Line */}
+              <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] mt-1 flex items-center gap-1.5 flex-wrap">
+                <span className="font-semibold text-[#18181B] dark:text-[#F4F4F5] tabular-nums">
+                  <span className="text-[#E5484D] dark:text-[#F06469]">★</span> {restaurant.rating.toFixed(1)}
+                </span>
+                <span className="tabular-nums">
+                  ({restaurant.reviewsCount.toLocaleString('es-ES')})
+                </span>
+                <span>·</span>
+                <span className="font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+                  {getPriceLabel(restaurant.priceTier)}
+                </span>
+                {openInfo && (
+                  <>
+                    <span>·</span>
+                    <span
+                      className={
+                        openInfo.isOpen
+                          ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                          : 'text-[#B91C1C] dark:text-[#FCA5A5]'
+                      }
+                    >
+                      {openInfo.text}
+                    </span>
+                  </>
+                )}
+                {restaurant.district && (
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate max-w-[160px]">{restaurant.district}</span>
+                  </span>
+                )}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                speakLocalLanguage(restaurant.nameVi || restaurant.name, selectedCountry.language.bcp47)
+              }
+              className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#E5484D] dark:hover:text-[#F06469] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              title={`Escuchar pronunciación de ${restaurant.name}`}
+              aria-label={`Escuchar pronunciación de ${restaurant.name}`}
+            >
+              <Volume2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Concise specialty / description */}
+          {summaryLine && (
+            <p className="text-xs sm:text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed line-clamp-2">
+              {summaryLine}
+            </p>
+          )}
         </div>
 
-        {r.travelerTips &&
-          !r.travelerTips.toLowerCase().includes('abierto ahora') &&
-          !r.travelerTips.toLowerCase().includes('comprobar horario') && (
-            <div className="flex items-start gap-2 text-[#11221E]">
-              <Sparkles className="w-3.5 h-3.5 text-[#0F6251] shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                <strong className="text-[#0F6251] font-semibold mr-1">Consejo:</strong>
-                <span>{r.travelerTips}</span>
-              </div>
-            </div>
-          )}
+        {/* Clean 3-Action Footer */}
+        <div className="pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewingMenuRestaurant(restaurant)}
+            className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Ver carta</span>
+          </button>
 
-        {r.address && (
-          <div className="flex items-start gap-2">
-            <MapPin className="w-3.5 h-3.5 text-[#C2272D] shrink-0 mt-0.5" />
-            <span className="leading-snug">{r.address}</span>
-          </div>
-        )}
-      </div>
-    );
-  };
+          <a
+            href={mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <MapPin className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+            <span>Ruta</span>
+          </a>
 
-  const renderMetaLine = (r: RestaurantItem) => {
-    const eurPrice = formatLocalToHome(r.avgPriceVnd);
-    const localPriceStr = formatLocalCurrency(r.avgPriceVnd, selectedCountry, {
-      compact: selectedCountry.currency.useThousandsInput,
-    });
-    const status = checkRestaurantOpenStatus(r.openingHours);
-    return (
-      <div className="flex items-center gap-x-2 gap-y-1 flex-wrap text-[13px] text-[#4C615B]">
-        <span className="text-[#10231F] font-bold inline-flex items-center gap-1 tabular-nums">
-          <Star className="w-3.5 h-3.5 fill-[#C88A22] text-[#C88A22]" />
-          {r.rating.toFixed(1)}
-        </span>
-        <span className="tabular-nums text-xs">({r.reviewsCount.toLocaleString('es-ES')})</span>
-        <span aria-hidden="true" className="text-[#B8C4BE]">·</span>
-        <span className="text-[#0E5E4D] font-mono font-bold tabular-nums">
-          {localPriceStr}
-        </span>
-        <span className="font-mono text-xs text-[#4C615B] tabular-nums">({eurPrice})</span>
-        <span aria-hidden="true" className="text-[#B8C4BE]">·</span>
-        <span
-          className={`font-semibold ${status.isOpen ? 'text-[#0E5E4D]' : 'text-[#C2272D]'}`}
-          title={status.statusText}
-        >
-          {status.isOpen ? 'Abierto' : 'Cerrado'}
-        </span>
-        {r.michelinGuide && (
-          <>
-            <span aria-hidden="true" className="text-[#B8C4BE]">·</span>
-            <span className="font-semibold text-[#C2272D]">Michelin</span>
-          </>
-        )}
-      </div>
+          <button
+            type="button"
+            onClick={() => handleOpenItineraryModal(restaurant)}
+            className="min-h-[40px] px-3 py-2 rounded-xl bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+            title="Añadir al itinerario"
+          >
+            <Plus className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA]" />
+            <span>Plan</span>
+          </button>
+        </div>
+      </article>
     );
   };
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto">
-      {/* Toast Notification */}
+    <section className="space-y-4">
+      {/* Subtle Toast */}
       {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 bg-[#11221E] text-white px-4 py-2.5 rounded-full shadow-lg border border-white/10 flex items-center gap-2 text-xs font-medium animate-fade-in">
-          <Check className="w-4 h-4 text-[#7BE3C0] shrink-0" />
+        <div className="fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[90] px-4 py-2.5 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] text-xs font-semibold shadow-lg flex items-center gap-2">
+          <Check className="w-3.5 h-3.5 text-[#E5484D]" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* APPETIZING EDITORIAL GASTRONOMY BANNER */}
-      <EditorialBanner
-        imageSrc={EDITORIAL_IMAGES.streetFood}
-        imageAlt={`Gastronomía local en ${selectedCountry.nameEs}`}
-        kicker={`${selectedCountry.flag} ${selectedCountry.nameEs} · ${selectedCity === 'Cerca de mí' ? 'Cerca de ti' : selectedCity}`}
-        title={<h1>Dónde comer</h1>}
-        subtitle={`${sortedScoredEntries.length} ${
-          sortedScoredEntries.length === 1 ? 'local recomendado' : 'locales recomendados'
-        } con nota alta, platos estrella y precios orientativos`}
-        compact
-        actions={
-          <>
-            <button
-              type="button"
-              onClick={toggleLiveTracking}
-              disabled={isLocating}
-              title={
-                isLiveTracking
-                  ? 'Ubicación en tiempo real activa. Pulsa para pausar.'
-                  : 'Buscar restaurantes cercanos a tu ubicación actual'
-              }
-              className={`min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap backdrop-blur-sm border ${
-                isLiveTracking
-                  ? 'bg-[#0E5E4D] text-white border-[#7BE3C0]/50'
-                  : userCoords && selectedCity === 'Cerca de mí'
-                  ? 'bg-white text-[#10231F] border-white'
-                  : 'bg-white/14 hover:bg-white/24 text-white border-white/25'
-              }`}
-            >
-              <Crosshair className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : ''}`} />
-              <span>{isLocating ? 'Buscando...' : 'Cerca de mí'}</span>
-            </button>
+      {/* Clean Header Row */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#18181B] dark:text-[#F4F4F5] tracking-tight">
+            Dónde comer
+          </h2>
+          <p className="text-xs sm:text-sm text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
+            {isLoadingLive
+              ? `Buscando sitios en ${selectedCity}...`
+              : `${filteredAndScored.length} restaurantes en ${selectedCity}`}
+          </p>
+        </div>
 
+        {/* Clean 2-Option Segmented View Toggle */}
+        <div className="inline-flex items-center p-1 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] shadow-[0_1px_3px_rgba(24,24,27,0.04)]">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              viewMode === 'list'
+                ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" />
+            <span>Lista</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('map')}
+            className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              viewMode === 'map'
+                ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113]'
+                : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+            <span>Mapa</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Unified Search & Compact Filters Card */}
+      <div className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none space-y-3">
+        {/* Row 1: Search Pill + City Picker + GPS */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <form onSubmit={handleSearchSubmit} className="relative flex-1 flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={`Buscar ramen, café, tapas o nombre en ${selectedCity}...`}
+                className="w-full min-h-[44px] pl-10 pr-9 rounded-full bg-[#F5F5F7] dark:bg-[#232329] border border-transparent focus:border-[#E5484D] dark:focus:border-[#F06469] focus:bg-white dark:focus:bg-[#1A1A1E] text-sm text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#8E8E98] dark:placeholder:text-[#71717A] focus:outline-none transition-colors"
+              />
+              {(searchInput || activeQuery) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setActiveQuery('');
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F4F4F5] cursor-pointer"
+                  aria-label="Limpiar búsqueda"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={isLoadingLive}
+              className="min-h-[44px] px-4 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] hover:bg-[#27272A] dark:hover:bg-white text-white dark:text-[#111113] text-xs font-semibold transition-colors cursor-pointer shrink-0 inline-flex items-center justify-center gap-1.5 disabled:opacity-70"
+            >
+              {isLoadingLive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+              <span>{isLoadingLive ? 'Buscando...' : 'Buscar'}</span>
+            </button>
+          </form>
+
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 setCityModalReason(null);
                 setIsCityModalOpen(true);
               }}
-              title={`Cambiar ciudad en ${selectedCountry.nameEs}`}
-              className="min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold bg-white hover:bg-[#E9F3EF] text-[#10231F] transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap shadow-xs"
+              className="flex-1 sm:flex-initial min-h-[44px] px-3.5 rounded-full bg-[#F5F5F7] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <MapPin className="w-3.5 h-3.5 text-[#0E5E4D]" />
+              <MapPin className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
               <span>{selectedCity}</span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-70" />
-            </button>
-          </>
-        }
-      />
-
-      {/* UNIFIED COMPACT FILTER & VIEW TOOLBAR */}
-      <div className="space-y-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-          {/* Segmented View Toggle */}
-          <div className="inline-flex items-center p-1 bg-[#E8ECE9] rounded-xl self-start shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode('map')}
-              className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                viewMode === 'map'
-                  ? 'bg-white text-[#11221E] shadow-2xs'
-                  : 'text-[#4E635D] hover:text-[#11221E]'
-              }`}
-            >
-              <MapIcon className={`w-3.5 h-3.5 ${viewMode === 'map' ? 'text-[#0F6251]' : 'text-[#5E706A]'}`} />
-              <span>Mapa</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-60" />
             </button>
 
             <button
               type="button"
-              onClick={() => setViewMode('list')}
-              className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                viewMode === 'list'
-                  ? 'bg-white text-[#11221E] shadow-2xs'
-                  : 'text-[#4E635D] hover:text-[#11221E]'
-              }`}
+              onClick={handleRequestLocation}
+              disabled={isLocating}
+              className="min-h-[44px] px-3.5 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white border border-[#FECDD3] dark:border-[#542228] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              title="Buscar restaurantes cerca de tu ubicación GPS"
             >
-              <List className={`w-3.5 h-3.5 ${viewMode === 'list' ? 'text-[#0F6251]' : 'text-[#5E706A]'}`} />
-              <span>Lista ({sortedScoredEntries.length})</span>
+              {isLocating ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Crosshair className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">Cerca</span>
             </button>
-          </div>
-
-          {/* Cuisine Filter Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 flex-1 min-w-0">
-            {CUISINE_OPTIONS_CONFIG.map((opt) => {
-              const isSelected = cuisineFilter === opt.id;
-              const shortLabels: Record<string, string> = {
-                all: 'Todas',
-                local: 'Local',
-                street_food: 'Street Food',
-                vegetarian: 'Vegetariana',
-                western: 'Occidental',
-                seafood: 'Marisco',
-                cafe: 'Café',
-              };
-              const displayLabel = shortLabels[opt.id] || opt.label;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setCuisineFilter(opt.id)}
-                  title={opt.shortDescription}
-                  className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
-                    isSelected
-                      ? 'bg-[#0F6251] text-white border-[#0F6251]'
-                      : 'bg-white hover:bg-[#E8ECE9] text-[#4E635D] hover:text-[#11221E] border-[#D7DFDA]'
-                  }`}
-                >
-                  {displayLabel}
-                </button>
-              );
-            })}
           </div>
         </div>
 
-        {/* Secondary Price + Open Now Row */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {(['all', 'budget', 'moderate', 'fine'] as BudgetPreference[]).map((tierKey) => {
-            const isSelected = budgetPref === tierKey;
-            const labels: Record<BudgetPreference, string> = selectedCountry.isVietnamLegacy
-              ? {
-                  all: 'Todos los precios',
-                  budget: '<3€',
-                  moderate: '3–7€',
-                  fine: '>7€',
-                }
-              : {
-                  all: 'Todos los precios',
-                  budget: 'Económico',
-                  moderate: 'Medio',
-                  fine: 'Especial',
-                };
-            return (
-              <button
-                key={tierKey}
-                type="button"
-                onClick={() => setBudgetPref(tierKey)}
-                className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
-                  isSelected
-                    ? 'bg-[#11221E] text-white border-[#11221E] font-semibold'
-                    : 'bg-white hover:bg-[#E8ECE9] text-[#4E635D] hover:text-[#11221E] border-[#D7DFDA]'
-                }`}
-              >
-                {labels[tierKey]}
-              </button>
-            );
-          })}
+        {/* Row 2: Compact Single-Row Filters */}
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:flex-wrap">
+          <div className="relative">
+            <select
+              aria-label="Tipo de cocina"
+              value={cuisineFilter}
+              onChange={(e) => setCuisineFilter(e.target.value as CuisineFilterType)}
+              className="w-full sm:w-auto appearance-none min-h-[38px] pl-3.5 pr-8 rounded-full bg-[#F5F5F7] dark:bg-[#232329] border border-transparent hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] cursor-pointer"
+            >
+              {CUISINE_OPTIONS_CONFIG.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.id === 'all' ? 'Cocina' : opt.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+          </div>
 
-          <span className="text-[#CBD5D0] select-none px-0.5" aria-hidden="true">·</span>
+          <div className="relative">
+            <select
+              aria-label="Presupuesto"
+              value={budgetPref}
+              onChange={(e) => setBudgetPref(e.target.value as BudgetPreference)}
+              className="w-full sm:w-auto appearance-none min-h-[38px] pl-3.5 pr-8 rounded-full bg-[#F5F5F7] dark:bg-[#232329] border border-transparent hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] cursor-pointer"
+            >
+              <option value="all">Precio</option>
+              <option value="budget">€ Económico</option>
+              <option value="moderate">€€ Moderado</option>
+              <option value="fine">€€€ Especial</option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+          </div>
 
           <button
             type="button"
-            onClick={() => setOnlyOpenNow(!onlyOpenNow)}
-            className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
+            onClick={() => setOnlyOpenNow((v) => !v)}
+            className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
               onlyOpenNow
-                ? 'bg-[#0F6251] text-white border-[#0F6251]'
-                : 'bg-white hover:bg-[#E8ECE9] text-[#4E635D] hover:text-[#11221E] border-[#D7DFDA]'
+                ? 'bg-[#E5484D] text-white border-[#E5484D]'
+                : 'bg-[#F5F5F7] dark:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] border-transparent hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
-            title="Mostrar únicamente locales abiertos ahora"
           >
-            Abierto ahora ({openCount})
+            Abierto ahora
           </button>
-        </div>
-      </div>
 
-      {/* Streamlined Live Status Bar (Only appears when live searching or tracking) */}
-      {(isSearchingOnline || isLiveTracking) && (
-        <div className="bg-[#11221E] px-4 py-2.5 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 text-white animate-fade-in">
-          <div className="flex items-center gap-2 min-w-0">
-            {isSearchingOnline ? (
-              <span className="text-[#7BE3C0] flex items-center gap-1.5 font-medium">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Buscando restaurantes cercanos...
-              </span>
-            ) : (
-              <span className="text-white/90">Mostrando restaurantes cerca de tu ubicación</span>
-            )}
-          </div>
-
-          {isLiveTracking && (
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={toggleLiveTracking}
-              className="px-3 py-1 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+              onClick={() => {
+                setCuisineFilter('all');
+                setBudgetPref('all');
+                setOnlyOpenNow(false);
+                setSearchInput('');
+                setActiveQuery('');
+              }}
+              className="min-h-[38px] px-2.5 text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline cursor-pointer"
             >
-              Pausar ubicación
+              Limpiar
             </button>
           )}
         </div>
+      </div>
+
+      {/* Quick Allergy Card Banner (Compact 2B Utility Strip) */}
+      {onNavigateToAllergies && (
+        <div className="px-4 py-3 rounded-2xl bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] shadow-[0_1px_3px_rgba(24,24,27,0.03)] flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-[#18181B] dark:text-[#F4F4F5] truncate">
+                Ficha de alergias en {selectedCountry.language.nameEs}
+              </p>
+              <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] truncate">
+                Frases grandes y claras para enseñar en mesa sin dudas
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateToAllergies}
+            className="min-h-[36px] px-3.5 rounded-full border border-[#E5484D]/35 dark:border-[#F06469]/40 bg-[#FFF1F2]/70 dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Mostrar al camarero
+          </button>
+        </div>
       )}
 
-      {/* Main Content Area */}
+      {/* Live Error Banner (if any) */}
+      {liveError && (
+        <div className="px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-xs text-amber-800 dark:text-amber-300">
+          {liveError}
+        </div>
+      )}
+
+      {/* MAIN CONTENT: MAP OR LIST */}
       {viewMode === 'map' ? (
-        /* MAP VIEW: Unified single card with flush map + hairline-separated docked preview */
-        <div
-          id="restaurant-map-section"
-          className="bg-white rounded-2xl border border-[#D7DFDA] overflow-hidden divide-y divide-[#E3E8E5]"
-        >
-          <RestaurantMap
-            center={currentMapCenter}
-            zoom={selectedCity === 'Cerca de mí' ? 15 : (cityCoordsLookup[selectedCity]?.zoom || 13)}
-            items={sortedScoredEntries}
-            selectedRestaurantId={selectedRestaurant?.id || (sortedScoredEntries.length > 0 ? sortedScoredEntries[0].restaurant.id : null)}
-            onSelectRestaurant={(restaurant) => {
-              setSelectedRestaurant(restaurant);
-            }}
-            onDeselectRestaurant={() => {
-              // Keep selected to maintain docked panel
-            }}
-            onViewMenu={(r) => {
-              setViewingMenuRestaurant(r);
-            }}
-            userLocation={userCoords}
-            userLocationLabel={isLiveTracking ? 'Tu posición en tiempo real' : 'Tu ubicación'}
-            isLiveTracking={isLiveTracking}
-            onToggleLiveTracking={toggleLiveTracking}
-            allowGoogleMaps={isGoogleMapsAllowedForCountry(selectedCountry)}
-            className="h-[380px] sm:h-[440px]"
-          />
+        <div className="space-y-4">
+          <div className="rounded-2xl overflow-hidden border border-[#ECECF0] dark:border-[#2B2B33] bg-white dark:bg-[#1A1A1E]">
+            <RestaurantMap
+              center={{ lat: mapCenter.lat, lng: mapCenter.lng }}
+              zoom={mapCenter.zoom}
+              items={filteredAndScored}
+              selectedRestaurantId={activeMapRestaurant?.id || null}
+              onSelectRestaurant={(r) => setSelectedRestaurant(r)}
+              onViewMenu={(r) => setViewingMenuRestaurant(r)}
+              userLocation={userCoords}
+              allowGoogleMaps={allowGoogleMaps}
+              className="h-[380px] sm:h-[460px] w-full"
+            />
+          </div>
 
-          {/* Docked Selected Restaurant Panel (flush inside the same card) */}
-          {(() => {
-            const activeRestaurant = selectedRestaurant || (sortedScoredEntries.length > 0 ? sortedScoredEntries[0].restaurant : null);
-            if (!activeRestaurant) return null;
-
-            const activeRankIndex = sortedScoredEntries.findIndex((e) => e.restaurant.id === activeRestaurant.id);
-            const rankNumber = activeRankIndex >= 0 ? activeRankIndex + 1 : 1;
-            const isTop1 = activeRankIndex === 0;
-            const theme = getRestaurantTheme(activeRankIndex >= 0 ? activeRankIndex : 0, activeRestaurant.priceTier);
-            const isExpanded = expandedCardId === activeRestaurant.id;
-
-            return (
-              <div className="p-4 sm:p-5 bg-white text-[#11221E] space-y-3.5 animate-fade-in">
-                {/* Row 1: Rank + Name + Audio Orb */}
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={`w-9 h-9 rounded-full border-2 flex items-center justify-center font-bold text-xs shrink-0 ${theme.bg} ${theme.border} ${theme.text}`}
-                    title={`Restaurante #${rankNumber}`}
-                  >
-                    <span>{isTop1 ? '★1' : rankNumber}</span>
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <h4 className="font-serif font-bold text-lg text-[#11221E] leading-tight">
-                      {activeRestaurant.name}
-                    </h4>
-                    {activeRestaurant.nameVi && activeRestaurant.nameVi !== activeRestaurant.name && (
-                      <p className="text-xs text-[#4E635D] italic truncate mt-0.5" title={activeRestaurant.nameVi}>
-                        {activeRestaurant.nameVi}
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => speakLocalLanguage(activeRestaurant.nameVi || activeRestaurant.name, selectedCountry.language.bcp47)}
-                    className="w-11 h-11 rounded-full bg-[#EAF5F1] hover:bg-[#0F6251] text-[#0F6251] hover:text-white border border-[#CBE4DB] transition-colors cursor-pointer flex items-center justify-center shrink-0"
-                    title={`Escuchar pronunciación: ${activeRestaurant.nameVi || activeRestaurant.name}`}
-                    aria-label={`Escuchar pronunciación de ${activeRestaurant.name}`}
-                  >
-                    <Volume2 className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Unboxed Metadata Line */}
-                {renderMetaLine(activeRestaurant)}
-
-                {/* Recommended Dish Prose */}
-                <p className="text-xs sm:text-sm text-[#11221E] leading-relaxed">
-                  <span className="text-[#0F6251] font-semibold mr-1.5">Plato estrella:</span>
-                  <span>{activeRestaurant.mustOrderDish}</span>
-                </p>
-
-                {/* Action Row */}
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#E3E8E5] flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenMenuModal(activeRestaurant, 'dishes')}
-                      className="min-h-[38px] px-3.5 py-2 rounded-full bg-[#0F6251] hover:bg-[#0B4D3F] text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
-                      title="Ver carta de platos, precios y fotos"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>Ver carta</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleOpenMenuModal(activeRestaurant, 'photos', 'menu_board')}
-                      className="min-h-[38px] px-3.5 py-2 rounded-full bg-[#EAF5F1] hover:bg-[#DCEEE8] text-[#0F6251] border border-[#CBE4DB] font-semibold text-xs transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
-                      title="Ver fotos reales de la carta con precios"
-                    >
-                      Precios
-                    </button>
-
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${activeRestaurant.name} ${activeRestaurant.address || activeRestaurant.city || selectedCountry.nameEs}`.trim())}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[38px] px-3.5 py-2 rounded-full bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                      title="Abrir en Google Maps"
-                    >
-                      <MapPin className="w-3.5 h-3.5 text-[#C2272D]" />
-                      <span>Maps</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowAddToItineraryModal(activeRestaurant);
-                        const activePlan = itineraryState.activePlan;
-                        if (activePlan && activePlan.days.length > 0) {
-                          setSelectedDayIdForAdd(activePlan.days[0].id);
-                        }
-                      }}
-                      className="min-h-[38px] px-3.5 py-2 rounded-full bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                      title="Añadir a un día del itinerario"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-[#0F6251]" />
-                      <span>Itinerario</span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleExpandCard(activeRestaurant.id)}
-                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#4E635D] hover:text-[#11221E] hover:bg-[#F4F6F3] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ml-auto"
-                  >
-                    <span>{isExpanded ? 'Menos' : 'Detalles'}</span>
-                    {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-
-                {isExpanded && renderRestaurantDetails(activeRestaurant)}
-              </div>
-            );
-          })()}
+          {activeMapRestaurant && (
+            <div>
+              {renderRestaurantCard(
+                activeMapRestaurant,
+                Math.max(
+                  0,
+                  filteredAndScored.findIndex((e) => e.restaurant.id === activeMapRestaurant.id)
+                ),
+                true
+              )}
+            </div>
+          )}
+        </div>
+      ) : isLoadingLive && (filteredAndScored.length === 0 || (Boolean(activeQuery.trim()) && !hasFreshLiveResults)) ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {[1, 2, 3, 4].map((n) => (
+            <div
+              key={n}
+              className="h-44 rounded-2xl bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] animate-pulse p-5 space-y-3"
+            >
+              <div className="h-5 w-2/3 rounded bg-[#ECECF0] dark:bg-[#27272F]" />
+              <div className="h-3.5 w-1/2 rounded bg-[#F3F3F5] dark:bg-[#232329]" />
+              <div className="h-3.5 w-5/6 rounded bg-[#F3F3F5] dark:bg-[#232329]" />
+            </div>
+          ))}
+        </div>
+      ) : filteredAndScored.length === 0 ? (
+        <div className="p-8 text-center bg-white dark:bg-[#1A1A1E] rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] space-y-3">
+          <UtensilsCrossed className="w-8 h-8 text-[#A1A1AA] mx-auto" />
+          <h3 className="font-display font-bold text-base text-[#18181B] dark:text-[#F4F4F5]">
+            {effectiveTypedQuery
+              ? `No encontramos «${effectiveTypedQuery}» en el catálogo local de ${selectedCity}`
+              : 'No hay restaurantes con estos filtros'}
+          </h3>
+          <p className="text-xs text-[#63636B] dark:text-[#A1A1AA]">
+            {effectiveTypedQuery && isOnline && activeQuery.trim() !== effectiveTypedQuery
+              ? 'Pulsa «Buscar» para buscar sitios reales en internet para esta ciudad.'
+              : 'Prueba a quitar algún filtro o abrir la búsqueda directa en Google Maps.'}
+          </p>
+          <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
+            {effectiveTypedQuery && isOnline && activeQuery.trim() !== effectiveTypedQuery && (
+              <button
+                type="button"
+                onClick={() => setActiveQuery(effectiveTypedQuery)}
+                className="min-h-[40px] px-4 py-2 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Buscar «{effectiveTypedQuery}» en vivo</span>
+              </button>
+            )}
+            {effectiveTypedQuery && (
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  `${effectiveTypedQuery} restaurante ${selectedCity} ${selectedCountry.nameEs}`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[#E5484D]" />
+                <span>Abrir en Google Maps</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setCuisineFilter('all');
+                setBudgetPref('all');
+                setOnlyOpenNow(false);
+                setSearchInput('');
+                setActiveQuery('');
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] text-xs font-semibold cursor-pointer"
+            >
+              Restablecer filtros
+            </button>
+          </div>
         </div>
       ) : (
-        /* LIST VIEW: Clean Porcelain Restaurant Cards */
-        <div className="space-y-3">
-          {sortedScoredEntries.length === 0 ? (
-            <div className="p-8 text-center bg-white rounded-2xl border border-dashed border-[#D7DFDA] space-y-3">
-              <UtensilsCrossed className="w-8 h-8 text-[#9DB0A8] mx-auto" />
-              <h4 className="font-semibold text-[#11221E] text-sm">No hay restaurantes con los filtros actuales</h4>
-              <p className="text-xs text-[#4E635D] max-w-md mx-auto leading-relaxed">
-                Prueba a seleccionar todos los precios o todas las cocinas.
-              </p>
-              <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBudgetPref('all');
-                    setCuisineFilter('all');
-                    setOnlyOpenNow(false);
-                  }}
-                  className="min-h-[40px] px-4 py-2 bg-[#11221E] hover:bg-[#0F6251] text-white rounded-full text-xs font-semibold transition-colors cursor-pointer"
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {filteredAndScored.map((entry, idx) =>
+              renderRestaurantCard(
+                entry.restaurant,
+                idx,
+                selectedRestaurant?.id === entry.restaurant.id
+              )
+            )}
+          </div>
+
+          {hasFreshLiveResults && liveSources.length > 0 && (
+            <div className="px-4 py-3 rounded-xl bg-[#FAFAFA] dark:bg-[#16161A] border border-[#ECECF0] dark:border-[#26262E] flex items-center gap-2 flex-wrap text-[11px] text-[#63636B] dark:text-[#A1A1AA]">
+              <span className="font-semibold text-[#18181B] dark:text-[#F4F4F5]">Fuentes web:</span>
+              {liveSources.map((src, i) => (
+                <a
+                  key={`${src.url}-${i}`}
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[#E5484D] dark:text-[#F06469] hover:underline max-w-[200px] truncate"
                 >
-                  Restablecer filtros
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {sortedScoredEntries.map((entry, index) => {
-                const { restaurant } = entry;
-                const isTop1 = index === 0;
-                const number = index + 1;
-                const isExpanded = expandedCardId === restaurant.id;
-                const isSelected = selectedRestaurant?.id === restaurant.id;
-                const theme = getRestaurantTheme(index, restaurant.priceTier);
-
-                return (
-                  <div
-                    key={restaurant.id}
-                    id={`restaurant-card-${restaurant.id}`}
-                    className={`p-4 sm:p-5 card-editorial text-[#10231F] rounded-2xl transition-all duration-150 hover:-translate-y-0.5 flex flex-col justify-between gap-3.5 ${
-                      isSelected
-                        ? 'border-[#0F6251] ring-2 ring-[#0F6251]/15'
-                        : isTop1
-                        ? 'border-[#0F6251]/55'
-                        : 'border-[#D7DFDA] hover:border-[#0F6251]/50'
-                    }`}
-                  >
-                    <div className="space-y-3">
-                      {/* Row 1: Rank + Name + Audio Orb */}
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`w-9 h-9 rounded-full border-2 flex items-center justify-center font-bold text-xs shrink-0 ${theme.bg} ${theme.border} ${theme.text}`}
-                          title={`Restaurante #${number}`}
-                        >
-                          <span>{isTop1 ? '★1' : number}</span>
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                          <h4 className="font-serif font-bold text-base sm:text-lg text-[#11221E] leading-tight">
-                            {restaurant.name}
-                          </h4>
-                          {restaurant.nameVi && restaurant.nameVi !== restaurant.name && (
-                            <p className="text-xs text-[#4E635D] italic truncate mt-0.5" title={restaurant.nameVi}>
-                              {restaurant.nameVi}
-                            </p>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            speakLocalLanguage(restaurant.nameVi || restaurant.name, selectedCountry.language.bcp47);
-                          }}
-                          className="w-11 h-11 rounded-full bg-[#EAF5F1] hover:bg-[#0F6251] text-[#0F6251] hover:text-white border border-[#CBE4DB] transition-colors cursor-pointer flex items-center justify-center shrink-0"
-                          title={`Escuchar pronunciación: ${restaurant.nameVi || restaurant.name}`}
-                          aria-label={`Escuchar pronunciación de ${restaurant.name}`}
-                        >
-                          <Volume2 className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      {renderMetaLine(restaurant)}
-
-                      <p className="text-xs sm:text-sm text-[#11221E] leading-relaxed">
-                        <span className="text-[#0F6251] font-semibold mr-1.5">Plato estrella:</span>
-                        <span>{restaurant.mustOrderDish}</span>
-                      </p>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#E3E8E5] flex-wrap">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedRestaurant(restaurant);
-                              setViewMode('map');
-                            }}
-                            className="min-h-[36px] px-3 py-1.5 rounded-full bg-[#0F6251] hover:bg-[#0B4D3F] text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer active:scale-95 transition-colors whitespace-nowrap"
-                            title="Ver este restaurante en el mapa"
-                          >
-                            <MapIcon className="w-3.5 h-3.5" />
-                            <span>Mapa</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleOpenMenuModal(restaurant, 'dishes')}
-                            className="min-h-[36px] px-3 py-1.5 rounded-full bg-[#EAF5F1] hover:bg-[#DCEEE8] text-[#0F6251] border border-[#CBE4DB] font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                            title="Ver carta de platos, precios y fotos"
-                          >
-                            <BookOpen className="w-3.5 h-3.5" />
-                            <span>Carta</span>
-                          </button>
-
-                          <a
-                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${restaurant.name} ${restaurant.address || restaurant.city || selectedCountry.nameEs}`.trim())}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[36px] px-3 py-1.5 rounded-full bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] font-semibold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                            title="Abrir en Google Maps"
-                          >
-                            <MapPin className="w-3.5 h-3.5 text-[#C2272D]" />
-                            <span>Maps</span>
-                          </a>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowAddToItineraryModal(restaurant);
-                              const activePlan = itineraryState.activePlan;
-                              if (activePlan && activePlan.days.length > 0) {
-                                setSelectedDayIdForAdd(activePlan.days[0].id);
-                              }
-                            }}
-                            className="min-h-[36px] px-3 py-1.5 rounded-full bg-[#F4F6F3] hover:bg-[#E8ECE9] text-[#11221E] border border-[#D7DFDA] font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                            title="Añadir a un día del itinerario"
-                          >
-                            <Plus className="w-3.5 h-3.5 text-[#0F6251]" />
-                            <span>Plan</span>
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => toggleExpandCard(restaurant.id)}
-                          className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#4E635D] hover:text-[#11221E] hover:bg-[#F4F6F3] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ml-auto"
-                        >
-                          <span>{isExpanded ? 'Menos' : 'Detalles'}</span>
-                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-
-                      {isExpanded && renderRestaurantDetails(restaurant)}
-                    </div>
-                  </div>
-                );
-              })}
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{src.title || src.url.replace(/^https?:\/\//, '')}</span>
+                </a>
+              ))}
             </div>
           )}
         </div>
       )}
 
-      {/* Add Restaurant to Itinerary Modal */}
+      {/* Add to Itinerary Modal */}
       {showAddToItineraryModal &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-[#11221E]/65 backdrop-blur-xs animate-fade-overlay"
+            className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-xs animate-fade-overlay"
             onClick={() => setShowAddToItineraryModal(null)}
           >
             <div
-              className="bg-white rounded-[22px] max-w-sm w-full max-h-[88dvh] flex flex-col border border-[#D7DFDA] shadow-2xl overflow-hidden animate-fade-in"
+              className="bg-white dark:bg-[#1A1A1E] text-[#18181B] dark:text-[#F4F4F5] rounded-t-3xl sm:rounded-2xl max-w-sm w-full border border-[#ECECF0] dark:border-[#2B2B33] shadow-2xl overflow-hidden animate-fade-in"
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Modal Header */}
-              <div className="bg-[#11221E] px-5 py-4 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-9 h-9 rounded-full bg-white/10 border border-white/15 text-[#7BE3C0] flex items-center justify-center shrink-0">
-                    <UtensilsCrossed className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <h3 className="font-serif font-bold text-base text-white leading-tight">
-                      Añadir al itinerario
-                    </h3>
-                    <p className="text-xs text-white/70 truncate">
-                      {showAddToItineraryModal.name}
-                    </p>
-                  </div>
+              <div className="px-5 py-4 border-b border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-display font-bold text-base truncate">Añadir al itinerario</h3>
+                  <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] truncate">
+                    {showAddToItineraryModal.name}
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAddToItineraryModal(null)}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                  className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] flex items-center justify-center cursor-pointer"
                   aria-label="Cerrar"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Scrollable Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-3.5 text-xs bg-[#F4F6F3]">
+              <div className="p-5 space-y-3.5 text-xs">
                 <div>
-                  <label className="block font-semibold text-[#11221E] mb-1.5">
-                    Día del viaje
-                  </label>
+                  <label className="block font-semibold mb-1.5">Día del viaje</label>
                   {itineraryState.activePlan?.days && itineraryState.activePlan.days.length > 0 ? (
                     <select
                       value={selectedDayIdForAdd}
                       onChange={(e) => setSelectedDayIdForAdd(e.target.value)}
-                      className="w-full bg-white border border-[#D7DFDA] rounded-xl px-3 py-2.5 text-xs text-[#11221E] font-semibold focus:outline-none focus:border-[#0F6251]"
+                      className="w-full min-h-[42px] bg-[#F5F5F7] dark:bg-[#232329] border border-[#E7E7EC] dark:border-[#2B2B33] rounded-xl px-3 text-xs font-semibold focus:outline-none focus:border-[#E5484D]"
                     >
                       {itineraryState.activePlan.days.map((day) => (
                         <option key={day.id} value={day.id}>
@@ -1313,50 +996,43 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
                       ))}
                     </select>
                   ) : (
-                    <p className="text-[#0F6251] bg-[#EAF5F1] border border-[#CBE4DB] p-3 rounded-xl">
-                      Crea un itinerario primero en la pestaña "Itinerario".
+                    <p className="text-[#E5484D] dark:text-[#F06469] bg-[#FFF1F2] dark:bg-[#2A1619] p-3 rounded-xl">
+                      Crea un itinerario primero en la pestaña "Mi viaje".
                     </p>
                   )}
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-[#11221E] mb-1.5">
-                    Momento del día
-                  </label>
+                  <label className="block font-semibold mb-1.5">Momento</label>
                   <select
                     value={selectedTimeSlot}
                     onChange={(e) => setSelectedTimeSlot(e.target.value)}
-                    className="w-full bg-white border border-[#D7DFDA] rounded-xl px-3 py-2.5 text-xs text-[#11221E] font-semibold focus:outline-none focus:border-[#0F6251]"
+                    className="w-full min-h-[42px] bg-[#F5F5F7] dark:bg-[#232329] border border-[#E7E7EC] dark:border-[#2B2B33] rounded-xl px-3 text-xs font-semibold focus:outline-none focus:border-[#E5484D]"
                   >
                     <option value="Desayuno 08:30">Desayuno (08:30)</option>
-                    <option value="Almuerzo 12:30">Almuerzo (12:30)</option>
+                    <option value="Almuerzo 13:00">Almuerzo (13:00)</option>
                     <option value="Merienda / Café 16:30">Merienda / Café (16:30)</option>
-                    <option value="Cena 19:30">Cena (19:30)</option>
+                    <option value="Cena 20:00">Cena (20:00)</option>
                   </select>
-                </div>
-
-                <div className="p-3 rounded-xl bg-white border border-[#D7DFDA] text-[#4E635D]">
-                  <span className="font-semibold text-[#11221E]">Plato recomendado: </span>
-                  <span>{showAddToItineraryModal.mustOrderDish}</span>
                 </div>
               </div>
 
-              {/* Sticky Footer */}
-              <div className="px-5 py-3.5 bg-white border-t border-[#E3E8E5] flex items-center justify-end gap-2 shrink-0">
+              <div className="px-5 py-3.5 border-t border-[#ECECF0] dark:border-[#2B2B33] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowAddToItineraryModal(null)}
-                  className="px-4 py-2 rounded-xl text-[#4E635D] hover:bg-[#F4F6F3] font-semibold text-xs cursor-pointer transition-colors"
+                  className="min-h-[40px] px-4 rounded-xl text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmAddToItinerary}
-                  className="px-4 py-2 bg-[#0F6251] hover:bg-[#0B4D3F] text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                  disabled={!selectedDayIdForAdd}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Confirmar</span>
+                  <span>Guardar</span>
                 </button>
               </div>
             </div>
@@ -1364,19 +1040,18 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
           document.body
         )}
 
-      {/* Restaurant Menu & Reviews Photos Modal */}
+      {/* Streamlined Menu Modal */}
       {viewingMenuRestaurant && (
         <RestaurantMenuModal
           restaurant={viewingMenuRestaurant}
           onClose={() => setViewingMenuRestaurant(null)}
           ratesData={ratesData}
           selectedCurrency={selectedCurrency}
-          initialTab={menuModalInitialTab}
-          initialPhotoCategory={menuModalInitialPhotoCategory}
+          selectedCountry={selectedCountry}
         />
       )}
 
-      {/* Manual City Selection Modal */}
+      {/* City Picker Modal */}
       <CitySelectionModal
         isOpen={isCityModalOpen}
         onClose={() => {
@@ -1391,6 +1066,6 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
         isLocatingGps={isLocating}
         onOpenPermissionsModal={onOpenPermissionsModal}
       />
-    </div>
+    </section>
   );
 };

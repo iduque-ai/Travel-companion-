@@ -496,18 +496,18 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
   return (
     <div className="space-y-5 w-full min-w-0 relative">
       {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 bg-[#11221E] text-white px-4 py-2.5 rounded-full shadow-xl border border-white/15 text-xs font-medium">
+        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] px-4 py-2.5 rounded-full shadow-xl text-xs font-semibold">
           {toastMessage}
         </div>
       )}
 
       {/* Offline Quick Redirect Strip */}
       {!isOnline && (
-        <div className="card-editorial rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <WifiOff className="w-4 h-4 text-[#0E5E4D] shrink-0 mt-0.5" />
-            <div className="text-[13px] text-[#4C615B]">
-              <strong className="text-[#10231F] font-semibold">Sin conexión:</strong>{' '}
+            <WifiOff className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0 mt-0.5" />
+            <div className="text-[13px] text-[#63636B] dark:text-[#A1A1AA]">
+              <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">Sin conexión:</strong>{' '}
               la traducción libre necesita datos, pero tus frases, platos y tarjetas de alergias funcionan 100% offline.
             </div>
           </div>
@@ -516,7 +516,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('phrases')}
-                className="min-h-[38px] px-3 rounded-lg bg-[#0E5E4D] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>Frases</span>
@@ -524,7 +524,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('food')}
-                className="min-h-[38px] px-3 rounded-lg bg-[#F4F6F3] text-[#10231F] border border-[#D7DFDA] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3 rounded-full bg-[#F3F3F5] dark:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <UtensilsCrossed className="w-3.5 h-3.5" />
                 <span>Platos</span>
@@ -532,7 +532,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('allergy')}
-                className="min-h-[38px] px-3 rounded-lg bg-[#FDF2F2] text-[#C2272D] border border-[#F5C6C8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] border border-[#FECDD3] dark:border-[#542228] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <ShieldAlert className="w-3.5 h-3.5" />
                 <span>Alergias</span>
@@ -545,10 +545,10 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
       {/* FOCAL LIVE TRANSLATOR WORKSPACE */}
       <section
         aria-label="Traductor bidireccional en vivo"
-        className="card-editorial rounded-2xl overflow-hidden"
+        className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl shadow-[0_2px_10px_rgba(24,24,27,0.04)] dark:shadow-none overflow-hidden"
       >
         {/* Top Bar: Direction Switcher + Auto-Speak */}
-        <div className="px-4 py-3 sm:px-5 border-b border-[#E6EBE7] flex flex-wrap items-center justify-between gap-2.5 bg-[#FAFBF9]">
+        <div className="px-4 py-3 sm:px-5 border-b border-[#ECECF0] dark:border-[#2B2B33] flex flex-wrap items-center justify-between gap-2.5 bg-[#FAFAFB] dark:bg-[#151519]">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -557,7 +557,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
                   setTravelerLang((prev) => (prev === 'es' ? 'en' : 'es'));
                 }
               }}
-              className="min-h-[38px] px-3 rounded-full bg-white border border-[#D7DFDA] text-xs font-bold text-[#10231F] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[36px] px-3 rounded-full bg-white dark:bg-[#232329] border border-[#E7E7EC] dark:border-[#32323C] text-xs font-bold text-[#18181B] dark:text-[#F4F4F5] inline-flex items-center gap-1.5 cursor-pointer"
               title={isTravelerToVi ? 'Cambiar entre Español e Inglés' : undefined}
             >
               <span>
@@ -568,7 +568,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
                   : localLang.nameEs}
               </span>
               {isTravelerToVi && (
-                <span className="text-[10px] font-mono text-[#0E5E4D] bg-[#E9F3EF] px-1.5 py-0.5 rounded">
+                <span className="text-[10px] font-semibold text-[#E5484D] dark:text-[#F06469] bg-[#FFF1F2] dark:bg-[#2A1619] px-1.5 py-0.5 rounded-full">
                   {travelerLang === 'es' ? 'ES' : 'EN'}
                 </span>
               )}
@@ -577,14 +577,14 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
             <button
               type="button"
               onClick={handleToggleDirection}
-              className="w-9 h-9 rounded-full bg-[#E9F3EF] hover:bg-[#0E5E4D] text-[#0E5E4D] hover:text-white transition-colors flex items-center justify-center cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#E5484D] dark:hover:text-[#F06469] transition-colors flex items-center justify-center cursor-pointer shrink-0"
               title="Invertir idioma (habla el viajero o habla la persona local)"
               aria-label="Invertir dirección del traductor"
             >
               <ArrowLeftRight className="w-4 h-4" />
             </button>
 
-            <span className="min-h-[38px] px-3 rounded-full bg-white border border-[#D7DFDA] text-xs font-bold text-[#0E5E4D] inline-flex items-center">
+            <span className="min-h-[36px] px-3 rounded-full bg-white dark:bg-[#232329] border border-[#E7E7EC] dark:border-[#32323C] text-xs font-bold text-[#E5484D] dark:text-[#F06469] inline-flex items-center">
               {isTravelerToVi
                 ? localLang.nameEs
                 : travelerLang === 'es'
@@ -597,10 +597,10 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
             <button
               type="button"
               onClick={() => setAutoSpeak((prev) => !prev)}
-              className={`min-h-[38px] px-3 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`min-h-[36px] px-3 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                 autoSpeak
-                  ? 'bg-[#E9F3EF] text-[#0E5E4D] border-[#CBE0D7]'
-                  : 'bg-white text-[#4C615B] border-[#D7DFDA]'
+                  ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] border-[#FECDD3] dark:border-[#542228]'
+                  : 'bg-white dark:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] border-[#E7E7EC] dark:border-[#32323C]'
               }`}
               title="Reproducir audio automáticamente tras traducir"
             >
@@ -617,11 +617,11 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
                   isTravelerToVi ? localLang.code : travelerLang
                 )
               }
-              className="min-h-[38px] px-2.5 rounded-full text-xs font-semibold text-[#4C615B] hover:text-[#0E5E4D] inline-flex items-center gap-1 cursor-pointer"
+              className="min-h-[36px] px-3 rounded-full text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] bg-white dark:bg-[#232329] border border-[#E7E7EC] dark:border-[#32323C] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               title="Abrir en Google Translate"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Google</span>
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <span>Google</span>
             </button>
           </div>
         </div>
@@ -644,7 +644,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
                   ? 'Escribe o pulsa el micrófono para hablar en español...'
                   : `Pulsa el micrófono para que hable la persona local en ${localLang.nameEs.toLowerCase()}...`
               }
-              className="w-full pr-9 bg-transparent text-[17px] sm:text-lg font-medium text-[#10231F] placeholder:text-[#6B7E78] focus:outline-none resize-none leading-snug"
+              className="w-full pr-9 bg-transparent text-[17px] sm:text-lg font-medium text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#8E8E98] dark:placeholder:text-[#71717A] focus:outline-none resize-none leading-snug"
             />
             {inputText && (
               <button
@@ -655,7 +655,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
                   setPhoneticText('');
                   setTipText('');
                 }}
-                className="absolute right-0 top-0 w-9 h-9 rounded-full flex items-center justify-center text-[#5A6E67] hover:text-[#10231F] hover:bg-[#F4F6F3] cursor-pointer"
+                className="absolute right-0 top-0 w-9 h-9 rounded-full flex items-center justify-center text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] cursor-pointer"
                 aria-label="Limpiar texto"
               >
                 <X className="w-4 h-4" />
@@ -668,10 +668,10 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
             <button
               type="button"
               onClick={toggleMic}
-              className={`min-h-[46px] px-4 rounded-xl text-[13px] font-bold inline-flex items-center gap-2 transition-all cursor-pointer active:scale-95 ${
+              className={`min-h-[44px] px-4 rounded-full text-[13px] font-bold inline-flex items-center gap-2 transition-all cursor-pointer active:scale-95 ${
                 isListening
-                  ? 'bg-[#C2272D] text-white shadow-sm'
-                  : 'bg-[#E9F3EF] hover:bg-[#DCEEE8] text-[#0E5E4D] border border-[#CBE0D7]'
+                  ? 'bg-[#E5484D] text-white shadow-sm'
+                  : 'bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#FFE4E6] dark:hover:bg-[#381B20] text-[#E5484D] dark:text-[#F06469] border border-[#FECDD3] dark:border-[#542228]'
               }`}
             >
               {isListening ? (
@@ -691,7 +691,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               type="button"
               disabled={!inputText.trim() || isTranslating}
               onClick={() => handleTranslate()}
-              className="min-h-[46px] px-5 rounded-xl bg-[#10231F] dark:bg-[#0E5E4D] hover:bg-[#0E5E4D] disabled:opacity-45 text-white text-[13px] font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-5 rounded-full bg-[#E5484D] hover:bg-[#D1383D] disabled:opacity-45 text-white text-[13px] font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{isTranslating ? 'Traduciendo...' : 'Traducir'}</span>
@@ -701,21 +701,21 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
 
         {/* Live Translation Result Pane */}
         {translatedText && (
-          <div className="border-t border-[#E6EBE7] bg-[#F4F8F6] dark:bg-[#0C1D19] p-4 sm:p-6 space-y-3.5 animate-fade-in">
+          <div className="border-t border-[#ECECF0] dark:border-[#2B2B33] bg-[#FAFAFB] dark:bg-[#151519] p-4 sm:p-6 space-y-3.5 animate-fade-in">
             <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-[#0E5E4D]">
+              <div className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
                 {isTravelerToVi ? `En ${localLang.nameEs.toLowerCase()}` : 'Traducción'}
               </div>
-              <div className="font-serif font-extrabold text-[24px] sm:text-[30px] text-[#10231F] leading-tight tracking-[-0.02em] break-words">
+              <div className="font-display font-extrabold text-[24px] sm:text-[30px] text-[#18181B] dark:text-[#F4F4F5] leading-tight tracking-tight break-words">
                 {translatedText}
               </div>
               {phoneticText && (
-                <div className="text-[13px] font-mono text-[#0E5E4D] font-semibold break-words">
+                <div className="text-[13px] text-[#E5484D] dark:text-[#F06469] font-semibold break-words">
                   {phoneticText}
                 </div>
               )}
               {tipText && (
-                <p className="text-[13px] text-[#4C615B] leading-relaxed pt-0.5">
+                <p className="text-[13px] text-[#63636B] dark:text-[#A1A1AA] leading-relaxed pt-0.5">
                   {tipText}
                 </p>
               )}
@@ -726,10 +726,10 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               <button
                 type="button"
                 onClick={handleSpeakOutput}
-                className={`min-h-[44px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                className={`min-h-[42px] min-w-[108px] px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
                   isPlayingOutput
-                    ? 'bg-[#C2272D] text-white'
-                    : 'bg-[#0E5E4D] hover:bg-[#0B4D3F] text-white'
+                    ? 'bg-[#B91C1C] text-white'
+                    : 'bg-[#E5484D] hover:bg-[#D1383D] text-white'
                 }`}
               >
                 <AudioWaveIndicator isPlaying={isPlayingOutput} size="sm" colorClass="text-white" />
@@ -740,7 +740,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
                 <button
                   type="button"
                   onClick={handleOpenBigScreenResult}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#10231F] dark:bg-[#17302A] hover:bg-[#0E5E4D] text-[#E9C985] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-[42px] px-4 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] hover:bg-[#27272A] dark:hover:bg-white text-white dark:text-[#111113] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span>Mostrar grande</span>
@@ -750,10 +750,10 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               <button
                 type="button"
                 onClick={handleToggleSavePhrase}
-                className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`min-h-[42px] px-3.5 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                   isCurrentSaved
-                    ? 'bg-[#E9F3EF] text-[#0E5E4D] border-[#CBE0D7]'
-                    : 'bg-white text-[#10231F] border-[#D7DFDA] hover:bg-[#F4F6F3]'
+                    ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] border-[#FECDD3] dark:border-[#542228]'
+                    : 'bg-white dark:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#E7E7EC] dark:border-[#32323C] hover:bg-[#F3F3F5]'
                 }`}
               >
                 {isCurrentSaved ? (
@@ -772,16 +772,16 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="min-h-[44px] px-3.5 rounded-xl bg-white hover:bg-[#F4F6F3] text-[#10231F] border border-[#D7DFDA] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-[42px] px-3.5 rounded-full bg-white dark:bg-[#232329] hover:bg-[#F3F3F5] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#32323C] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 {isCopied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-[#0E5E4D]" />
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span>Copiado</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5 text-[#4C615B]" />
+                    <Copy className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA]" />
                     <span>Copiar</span>
                   </>
                 )}
@@ -791,17 +791,17 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
         )}
       </section>
 
-      {/* 4 Compact Starter Prompts (Zero Duplication with Frases Tab) */}
+      {/* 4 Compact Starter Prompts */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-[#4C615B]">
+          <span className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA]">
             Prueba en un toque
           </span>
           {onNavigateTab && (
             <button
               type="button"
               onClick={() => onNavigateTab('phrases')}
-              className="text-xs font-semibold text-[#0E5E4D] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline cursor-pointer"
             >
               Ver todas en Frases →
             </button>
@@ -814,7 +814,7 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
               key={item.es}
               type="button"
               onClick={() => handleApplyStarter(item)}
-              className="min-h-[40px] px-3.5 py-2 rounded-full card-editorial hover:border-[#0E5E4D]/60 text-xs font-semibold text-[#10231F] transition-colors cursor-pointer"
+              className="min-h-[38px] px-3.5 py-2 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] hover:border-[#E5484D]/50 text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] shadow-[0_1px_2px_rgba(24,24,27,0.03)] transition-colors cursor-pointer"
             >
               {travelerLang === 'es' ? item.es : item.en}
             </button>
@@ -825,12 +825,12 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
       {/* Recent Session History */}
       {history.length > 0 && (
         <section className="space-y-2.5 pt-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#4C615B]">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA]">
             <Clock className="w-3.5 h-3.5" />
             <span>Traducciones recientes</span>
           </div>
 
-          <div className="card-editorial rounded-2xl divide-y divide-[#EBEEEB] overflow-hidden">
+          <div className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl divide-y divide-[#F0F0F4] dark:divide-[#25252C] overflow-hidden">
             {history.map((item) => (
               <button
                 key={item.id}
@@ -842,17 +842,17 @@ export const ConversationMode: React.FC<ConversationModeProps> = ({
                   setPhoneticText(item.phonetic);
                   setTipText(item.tip);
                 }}
-                className="w-full px-4 py-3 text-left hover:bg-[#F6F8F6] dark:hover:bg-[#152823] transition-colors cursor-pointer flex items-center justify-between gap-3"
+                className="w-full px-4 py-3 text-left hover:bg-[#FAFAFB] dark:hover:bg-[#232329] transition-colors cursor-pointer flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <div className="text-[13px] font-medium text-[#4C615B] truncate">
+                  <div className="text-[13px] font-medium text-[#63636B] dark:text-[#A1A1AA] truncate">
                     {item.source}
                   </div>
-                  <div className="text-[15px] font-bold text-[#0E5E4D] truncate mt-0.5">
+                  <div className="text-[15px] font-bold text-[#E5484D] dark:text-[#F06469] truncate mt-0.5">
                     {item.translated}
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-[#4C615B] shrink-0">
+                <span className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] shrink-0">
                   Abrir
                 </span>
               </button>
