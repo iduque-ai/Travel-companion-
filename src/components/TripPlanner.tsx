@@ -33,6 +33,10 @@ import {
   Flame,
   ArrowRight,
   Building2,
+  Droplets,
+  CreditCard,
+  TrainFront,
+  Plug,
 } from 'lucide-react';
 import {
   ItineraryPlan,
@@ -67,6 +71,11 @@ import {
   subscribeHotelCard,
   buildHotelBigScreenPayload,
 } from '../utils/hotelStorage';
+import { buildHotelDirectionsUrl } from '../utils/hotelParser';
+import {
+  getCountrySurvivalGuide,
+  getDestinationTimeContext,
+} from '../utils/travelIntelligence';
 
 interface TripPlannerProps {
   ratesData: ExchangeRatesData;
@@ -117,6 +126,14 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
   const rideAppLabel = selectedCountry.language.rideAppName || 'Taxi';
   const sameCurrency = selectedCurrency === selectedCountry.currency.code;
   const countryPhotos = useCountryEditorialPhotos(selectedCountry, isOnline);
+  const survivalGuide = useMemo(
+    () => getCountrySurvivalGuide(selectedCountry),
+    [selectedCountry]
+  );
+  const timeContext = useMemo(
+    () => getDestinationTimeContext(selectedCountry.timeZone),
+    [selectedCountry.timeZone]
+  );
 
   // Currency calculations
   const homeToLocalRate = calculateHomeToLocalRate(
@@ -180,10 +197,15 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
   const [mapEngine, setMapEngine] = useState<'google' | 'osm'>(() => {
     return isOnline && allowGoogleMaps ? 'google' : 'osm';
   });
+  const [isPracticalGuideOpen, setIsPracticalGuideOpen] = useState<boolean>(false);
 
   useEffect(() => {
     setMapEngine(isOnline && allowGoogleMaps ? 'google' : 'osm');
   }, [isOnline, allowGoogleMaps]);
+
+  useEffect(() => {
+    setIsPracticalGuideOpen(false);
+  }, [selectedCountry.code]);
 
   // Modal states
   const [isAddPoiModalOpen, setIsAddPoiModalOpen] = useState<boolean>(false);
@@ -564,58 +586,77 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
       {onOpenHotelModal && (
         <section
           aria-label="Tarjeta de mi hotel para taxistas"
-          className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl shadow-card-2b px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className={`bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl shadow-card-2b px-4 py-3 sm:px-5 flex items-center justify-between gap-3 ${
+            savedHotel ? 'flex-wrap sm:flex-nowrap' : 'flex-nowrap'
+          }`}
         >
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <span className="w-10 h-10 rounded-xl bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
-              <Building2 className="w-5 h-5" />
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center shrink-0">
+              <Building2 className="w-4 h-4" />
             </span>
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
-                Mi hotel · Tarjeta taxi y {rideAppLabel}
-              </div>
               {savedHotel ? (
                 <>
-                  <div className="text-[15px] font-bold font-display text-[#18181B] dark:text-[#F4F4F5] truncate">
+                  <div className="text-[11px] font-semibold text-[#E5484D] dark:text-[#F06469]">
+                    Mi hotel · Taxi y {rideAppLabel}
+                  </div>
+                  <div className="text-[14px] font-bold font-display text-[#18181B] dark:text-[#F4F4F5] truncate">
                     {savedHotel.name}
                   </div>
                   <div className="text-xs text-[#63636B] dark:text-[#A1A1AA] truncate">
                     {savedHotel.address}
-                    {savedHotel.city ? `, ${savedHotel.city}` : ''}
-                    {savedHotel.phone ? ` · ${savedHotel.phone}` : ''}
+                    {savedHotel.city && !savedHotel.address.toLowerCase().includes(savedHotel.city.toLowerCase())
+                      ? `, ${savedHotel.city}`
+                      : ''}
                   </div>
                 </>
               ) : (
-                <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
-                  Guarda tu alojamiento para enseñarlo en grande al taxista.
-                </p>
+                <>
+                  <div className="text-[13px] font-semibold text-[#18181B] dark:text-[#F4F4F5] truncate">
+                    Mi hotel
+                  </div>
+                  <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] truncate">
+                    Tarjeta en grande para taxi y {rideAppLabel}
+                  </p>
+                </>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <div className={`flex items-center gap-2 flex-wrap ${savedHotel ? 'w-full sm:w-auto sm:shrink-0' : 'shrink-0'}`}>
             {savedHotel ? (
               <>
                 {onOpenBigScreen && (
                   <button
                     type="button"
                     onClick={() => onOpenBigScreen(buildHotelBigScreenPayload(savedHotel, selectedCountry))}
-                    className="min-h-[40px] px-4 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95"
+                    className="min-h-[38px] px-3.5 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
-                    <span>Mostrar al taxista</span>
+                    <span>Taxista</span>
                   </button>
                 )}
+                <a
+                  href={buildHotelDirectionsUrl(savedHotel, allowGoogleMaps)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[38px] px-3 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#32323B] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+                  <span>Ir</span>
+                </a>
                 <button
                   type="button"
                   onClick={() => {
-                    const txt = `${savedHotel.name}, ${savedHotel.address}${savedHotel.city ? `, ${savedHotel.city}` : ''}`;
-                    navigator.clipboard?.writeText(txt);
+                    const txt = savedHotel.localAddress
+                      ? `${savedHotel.name}\n${savedHotel.localAddress}`
+                      : `${savedHotel.name}, ${savedHotel.address}`;
+                    navigator.clipboard?.writeText(txt).catch(() => {});
                     setCopiedHotelGrab(true);
                     showToast(`Dirección del hotel copiada para ${rideAppLabel}`);
                     setTimeout(() => setCopiedHotelGrab(false), 2000);
                   }}
-                  className="min-h-[40px] px-3.5 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#32323B] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] px-3 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#32323B] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {copiedHotelGrab ? (
                     <>
@@ -632,24 +673,132 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
                 <button
                   type="button"
                   onClick={onOpenHotelModal}
-                  className="min-h-[40px] px-3.5 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] border border-[#E7E7EC] dark:border-[#32323B] text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                  className="min-h-[38px] px-3 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#63636B] dark:text-[#A1A1AA] border border-[#E7E7EC] dark:border-[#32323B] text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
                 >
-                  Editar
+                  Gestionar
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={onOpenHotelModal}
-                className="min-h-[40px] px-4 rounded-full bg-[#E5484D] hover:bg-[#D1383D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap active:scale-95"
+                className="min-h-[36px] px-3.5 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2D2D35] text-[#18181B] dark:text-[#F4F4F5] border border-[#E5E5EA] dark:border-[#32323B] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Añadir mi hotel</span>
+                <Plus className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+                <span>Añadir</span>
               </button>
             )}
           </div>
         </section>
       )}
+
+      {/* SMART COUNTRY SURVIVAL GUIDE — COLLAPSIBLE PROGRESSIVE DISCLOSURE */}
+      <section
+        aria-label={`Claves prácticas en ${selectedCountry.nameEs}`}
+        className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl shadow-card-2b overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => setIsPracticalGuideOpen((v) => !v)}
+          aria-expanded={isPracticalGuideOpen}
+          className="w-full px-4 py-3 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[#FAFAFC] dark:hover:bg-[#202026] transition-colors cursor-pointer"
+        >
+          <div className="min-w-0">
+            <h2 className="font-display font-bold text-[14px] text-[#18181B] dark:text-[#F4F4F5]">
+              Claves prácticas en {selectedCountry.nameEs}
+            </h2>
+            <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] truncate mt-0.5 tabular-nums">
+              {survivalGuide.tapWater.headline} · {survivalGuide.plugFromSpain.headline} · {timeContext.diffLabel}
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] shrink-0">
+            <span>{isPracticalGuideOpen ? 'Ocultar' : 'Ver'}</span>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform ${isPracticalGuideOpen ? 'rotate-180' : ''}`}
+            />
+          </span>
+        </button>
+
+        {isPracticalGuideOpen && (
+          <div className="px-4 pb-4 pt-3 sm:px-5 border-t border-[#F0F0F4] dark:border-[#25252C] space-y-3">
+            <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] tabular-nums">
+              En España son las{' '}
+              <strong className="font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+                {timeContext.spainTimeFormatted}
+              </strong>{' '}
+              ({timeContext.spainCallLabel})
+            </p>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="rounded-xl bg-[#F6F6F8] dark:bg-[#222228] p-3 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#63636B] dark:text-[#A1A1AA]">
+                  <Droplets
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      survivalGuide.tapWater.status === 'safe'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : survivalGuide.tapWater.status === 'caution'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-[#E5484D] dark:text-[#F06469]'
+                    }`}
+                  />
+                  <span>Agua del grifo</span>
+                </div>
+                <div className="font-display font-bold text-[13px] text-[#18181B] dark:text-[#F4F4F5] leading-snug">
+                  {survivalGuide.tapWater.headline}
+                </div>
+                <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] leading-snug">
+                  {survivalGuide.tapWater.detail}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#F6F6F8] dark:bg-[#222228] p-3 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#63636B] dark:text-[#A1A1AA]">
+                  <CreditCard className="w-3.5 h-3.5 shrink-0 text-[#E5484D] dark:text-[#F06469]" />
+                  <span>Pagos</span>
+                </div>
+                <div className="font-display font-bold text-[13px] text-[#18181B] dark:text-[#F4F4F5] leading-snug">
+                  {survivalGuide.payment.headline}
+                </div>
+                <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] leading-snug">
+                  {survivalGuide.payment.detail}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#F6F6F8] dark:bg-[#222228] p-3 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#63636B] dark:text-[#A1A1AA]">
+                  <TrainFront className="w-3.5 h-3.5 shrink-0 text-[#E5484D] dark:text-[#F06469]" />
+                  <span>Moverse</span>
+                </div>
+                <div className="font-display font-bold text-[13px] text-[#18181B] dark:text-[#F4F4F5] leading-snug">
+                  {survivalGuide.transport.headline}
+                </div>
+                <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] leading-snug">
+                  {survivalGuide.transport.detail}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#F6F6F8] dark:bg-[#222228] p-3 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#63636B] dark:text-[#A1A1AA]">
+                  <Plug
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      survivalGuide.plugFromSpain.requirement === 'no'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-[#E5484D] dark:text-[#F06469]'
+                    }`}
+                  />
+                  <span>Enchufe (España)</span>
+                </div>
+                <div className="font-display font-bold text-[13px] text-[#18181B] dark:text-[#F4F4F5] leading-snug">
+                  {survivalGuide.plugFromSpain.headline}
+                </div>
+                <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] leading-snug">
+                  {survivalGuide.plugFromSpain.detail}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Days Horizontal Timeline Selector */}
       <section className="space-y-2.5">

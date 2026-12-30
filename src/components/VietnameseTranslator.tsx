@@ -13,6 +13,7 @@ import {
   X,
   Sliders,
   Maximize2,
+  ChevronDown,
 } from 'lucide-react';
 import { PhraseItem } from '../types';
 import { TRAVEL_PHRASES } from '../data/phrases';
@@ -35,6 +36,10 @@ import { AllergyCardsSection } from './AllergyCardsSection';
 import { ConversationMode, ConversationTargetPhrase } from './ConversationMode';
 import { AudioWaveIndicator } from './AudioWaveIndicator';
 import { BigScreenPayload } from './BigScreenCardModal';
+import {
+  getTimeGreetingForCountry,
+  getCountryContextualPhrases,
+} from '../utils/travelIntelligence';
 
 const PHRASE_CATEGORY_LABELS: Record<string, string> = {
   cortesia: 'Cortesía',
@@ -90,6 +95,16 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
     isSpeaking: boolean;
     speakingId: string | null;
   }>({ isSpeaking: false, speakingId: null });
+  const [expandedRowIds, setExpandedRowIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setExpandedRowIds({});
+    setSelectedCategory('frecuentes');
+  }, [selectedCountry.code]);
+
+  const togglePhraseRow = (id: string) => {
+    setExpandedRowIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   // Subscribe to speech state changes
   useEffect(() => {
@@ -176,10 +191,39 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const countryPhrases = useMemo(
-    () => (selectedCountry.isVietnamLegacy ? TRAVEL_PHRASES : selectedCountry.starterPhrases),
+  const countryPhrases = useMemo(() => {
+    const base = selectedCountry.isVietnamLegacy ? TRAVEL_PHRASES : selectedCountry.starterPhrases;
+    const contextual = getCountryContextualPhrases(selectedCountry.code);
+    if (contextual.length === 0) return base;
+    const existingLower = new Set(base.map((p) => p.spanish.toLowerCase()));
+    const extra = contextual.filter((p) => !existingLower.has(p.spanish.toLowerCase()));
+    return [...extra, ...base];
+  }, [selectedCountry]);
+
+  const timeGreeting = useMemo(
+    () => getTimeGreetingForCountry(selectedCountry),
     [selectedCountry]
   );
+
+  const availableCategories = useMemo(() => {
+    const present = new Set<string>(countryPhrases.map((p) => p.category));
+    const ordered: { id: string; label: string }[] = [
+      { id: 'frecuentes', label: selectedCountry.isVietnamLegacy ? 'Más usadas' : 'Todas' },
+      { id: 'compras', label: 'Compras' },
+      { id: 'comida', label: 'Comida' },
+      { id: 'transporte', label: 'Transporte' },
+      { id: 'cortesia', label: 'Cortesía' },
+      { id: 'emergencias', label: 'Emergencias' },
+      { id: 'numeros', label: 'Números' },
+    ];
+    const filtered = ordered.filter(
+      (cat) => cat.id === 'frecuentes' || present.has(cat.id)
+    );
+    if (customCards.length > 0) {
+      filtered.push({ id: 'guardadas', label: `Guardadas (${customCards.length})` });
+    }
+    return filtered;
+  }, [countryPhrases, customCards.length, selectedCountry.isVietnamLegacy]);
 
   const countryDishes = useMemo(
     () => (selectedCountry.isVietnamLegacy ? VIETNAMESE_DISHES : selectedCountry.starterDishes),
@@ -229,8 +273,11 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
       : countryPhrases.filter((p) => {
           const matchesCat =
             isSearching ||
-            !selectedCountry.isVietnamLegacy ||
-            (selectedCategory === 'frecuentes' ? p.priority : p.category === selectedCategory);
+            (selectedCategory === 'frecuentes'
+              ? selectedCountry.isVietnamLegacy
+                ? p.priority
+                : true
+              : p.category === selectedCategory);
           const matchesQuery =
             !q ||
             p.spanish.toLowerCase().includes(q) ||
@@ -299,60 +346,54 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
       ? '1.1x'
       : '0.95x';
 
-  const headerSubtitle =
-    subTab === 'conversation'
-      ? isOnline
-        ? 'Habla o escribe para traducir al instante con pronunciación guiada'
-        : 'Sin conexión · Usa los atajos rápidos o el diccionario local'
-      : subTab === 'phrases'
-      ? `Pronunciación fonética y audio sin conexión · ${filteredPhrases.length} ${filteredPhrases.length === 1 ? 'frase' : 'frases'}`
-      : subTab === 'food'
-      ? `Ingredientes, pronunciación y cómo pedir · ${filteredDishes.length} ${filteredDishes.length === 1 ? 'plato' : 'platos'}`
-      : 'Fichas claras a pantalla completa para mostrar en restaurantes';
-
   return (
-    <div className="space-y-5 w-full min-w-0">
-      {/* CLEAN 2B HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display font-bold text-2xl sm:text-3xl text-[#18181B] dark:text-[#F4F4F5] tracking-tight text-balance">
-            Traductor y frases
+    <div className="space-y-3.5 sm:space-y-4 w-full min-w-0">
+      {/* COMPACT 1-ROW HEADER */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 flex items-baseline gap-2.5">
+          <h1 className="font-display font-bold text-xl sm:text-2xl text-[#18181B] dark:text-[#F4F4F5] tracking-tight truncate">
+            Traductor
           </h1>
-          <p className="text-xs sm:text-sm text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
-            {headerSubtitle}
-          </p>
+          <span className="hidden sm:inline text-xs font-medium text-[#63636B] dark:text-[#A1A1AA] truncate">
+            {subTab === 'phrases'
+              ? `${filteredPhrases.length} ${filteredPhrases.length === 1 ? 'frase' : 'frases'} sin conexión`
+              : subTab === 'food'
+              ? `${filteredDishes.length} platos típicos`
+              : subTab === 'allergy'
+              ? 'Tarjetas médicas para restaurantes'
+              : selectedCountry.nameEs}
+          </span>
         </div>
 
         {onOpenVoiceSettings && (
           <button
             type="button"
             onClick={onOpenVoiceSettings}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto shrink-0 whitespace-nowrap shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
-            title="Ajustar velocidad y tipo de voz"
+            className="w-9 h-9 sm:w-auto sm:min-h-[36px] sm:px-3 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
+            title={`Voz ${speechSettings.gender === 'female' ? 'femenina' : 'masculina'} · ${speedLabel}`}
+            aria-label={`Ajustes de voz (${speechSettings.gender === 'female' ? 'femenina' : 'masculina'}, ${speedLabel})`}
           >
-            <Sliders className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
-            <span>
-              Voz {speechSettings.gender === 'female' ? 'femenina' : 'masculina'} · {speedLabel}
-            </span>
+            <Sliders className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+            <span className="hidden sm:inline">Voz · {speedLabel}</span>
           </button>
         )}
       </div>
 
-      {/* 4-TAB SEGMENTED CONTROL */}
+      {/* SINGLE-ROW 4-TAB SEGMENTED CONTROL */}
       <div className="w-full">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-[#EFEFF2] dark:bg-[#1A1A1E] p-1 rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33]">
+        <div className="grid grid-cols-4 gap-1 bg-[#EFEFF2] dark:bg-[#1A1A1E] p-1 rounded-xl border border-[#ECECF0] dark:border-[#2B2B33]">
           <button
             id="subtab-conversation"
             type="button"
             onClick={() => setSubTab('conversation')}
-            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] py-1.5 px-1.5 sm:px-3 rounded-[9px] text-[12px] sm:text-[13px] font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
               subTab === 'conversation'
                 ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
                 : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Traducción bidireccional y diálogo en vivo"
           >
-            <Languages className={`w-4 h-4 shrink-0 ${subTab === 'conversation' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
+            <Languages className={`hidden sm:inline-block w-3.5 h-3.5 shrink-0 ${subTab === 'conversation' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>En vivo</span>
           </button>
 
@@ -360,14 +401,14 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             id="subtab-phrases"
             type="button"
             onClick={() => setSubTab('phrases')}
-            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] py-1.5 px-1.5 sm:px-3 rounded-[9px] text-[12px] sm:text-[13px] font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
               subTab === 'phrases'
                 ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
                 : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Frases útiles y pronunciación offline"
           >
-            <BookOpen className={`w-4 h-4 shrink-0 ${subTab === 'phrases' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
+            <BookOpen className={`hidden sm:inline-block w-3.5 h-3.5 shrink-0 ${subTab === 'phrases' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>Frases</span>
           </button>
 
@@ -375,14 +416,14 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             id="subtab-food"
             type="button"
             onClick={() => setSubTab('food')}
-            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] py-1.5 px-1.5 sm:px-3 rounded-[9px] text-[12px] sm:text-[13px] font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
               subTab === 'food'
                 ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
                 : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Platos típicos e ingredientes"
           >
-            <UtensilsCrossed className={`w-4 h-4 shrink-0 ${subTab === 'food' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
+            <UtensilsCrossed className={`hidden sm:inline-block w-3.5 h-3.5 shrink-0 ${subTab === 'food' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>Platos</span>
           </button>
 
@@ -390,14 +431,14 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             id="subtab-allergy"
             type="button"
             onClick={() => setSubTab('allergy')}
-            className={`min-h-[40px] py-2 px-3 rounded-xl text-[13px] font-medium transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] py-1.5 px-1.5 sm:px-3 rounded-[9px] text-[12px] sm:text-[13px] font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
               subTab === 'allergy'
                 ? 'bg-white dark:bg-[#26262E] text-[#18181B] dark:text-[#F4F4F5] font-semibold shadow-[0_1px_3px_rgba(24,24,27,0.08)]'
                 : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
             title="Tarjetas médicas y alergias"
           >
-            <ShieldAlert className={`w-4 h-4 shrink-0 ${subTab === 'allergy' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
+            <ShieldAlert className={`hidden sm:inline-block w-3.5 h-3.5 shrink-0 ${subTab === 'allergy' ? 'text-[#E5484D] dark:text-[#F06469]' : 'text-[#71717A]'}`} />
             <span>Alergias</span>
           </button>
         </div>
@@ -416,19 +457,19 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
         />
       )}
 
-      {/* 1. GUÍA & DICCIONARIO TAB */}
+      {/* 1. GUÍA & DICCIONARIO TAB (LIGHTWEIGHT EXPANDABLE LIST) */}
       {subTab === 'phrases' && (
-        <div className="space-y-4 w-full min-w-0">
-          {/* Clean Search & Category Filter Toolbar */}
-          <div className="space-y-3">
+        <div className="space-y-3 w-full min-w-0">
+          {/* Compact Search & Smart Category Chips */}
+          <div className="space-y-2.5">
             <div className="relative w-full min-w-0">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#E5484D] dark:text-[#F06469]" />
               <input
                 type="text"
-                placeholder="Buscar frase (cuenta, cuánto vale, gracias, baño...)"
+                placeholder="Buscar frase (cuenta, precio, gracias, baño...)"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-full border border-[#E7E7EC] dark:border-[#2B2B33] bg-white dark:bg-[#1A1A1E] text-sm text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#8E8E98] dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#E5484D] dark:focus:border-[#F06469] shadow-[0_1px_3px_rgba(24,24,27,0.04)] transition-colors"
+                className="w-full min-h-[42px] pl-10 pr-10 py-2 rounded-full border border-[#E7E7EC] dark:border-[#2B2B33] bg-white dark:bg-[#1A1A1E] text-sm text-[#18181B] dark:text-[#F4F4F5] placeholder:text-[#8E8E98] dark:placeholder:text-[#71717A] focus:outline-none focus:border-[#E5484D] dark:focus:border-[#F06469] shadow-[0_1px_2px_rgba(24,24,27,0.03)] transition-colors"
               />
               {searchQuery && (
                 <button
@@ -443,23 +484,12 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs no-scrollbar w-full max-w-full overscroll-x-contain touch-pan-x">
-              {[
-                { id: 'frecuentes', label: 'Más usadas' },
-                { id: 'compras', label: 'Compras' },
-                { id: 'comida', label: 'Comida' },
-                { id: 'transporte', label: 'Transporte' },
-                { id: 'cortesia', label: 'Cortesía' },
-                { id: 'emergencias', label: 'Emergencias' },
-                { id: 'numeros', label: 'Números' },
-                ...(customCards.length > 0
-                  ? [{ id: 'guardadas', label: `Guardadas (${customCards.length})` }]
-                  : []),
-              ].map((cat) => (
+              {availableCategories.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`min-h-[36px] px-3.5 py-1.5 rounded-full whitespace-nowrap text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
+                  className={`min-h-[34px] px-3 py-1 rounded-full whitespace-nowrap text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
                     selectedCategory === cat.id
                       ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
                       : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] border-[#ECECF0] dark:border-[#2B2B33]'
@@ -470,6 +500,65 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
               ))}
             </div>
           </div>
+
+          {/* Slim Time-of-Day Greeting Bar */}
+          {timeGreeting && !searchQuery.trim() && (selectedCategory === 'frecuentes' || selectedCategory === 'cortesia') && (
+            <div className="bg-[#FFF7F7] dark:bg-[#221618] border border-[#FECDD3] dark:border-[#542228] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-[#63636B] dark:text-[#A1A1AA] truncate">
+                  {timeGreeting.momentLabel} · {timeGreeting.spanish}
+                </div>
+                <div className="flex items-baseline gap-x-2 flex-wrap">
+                  <span className="font-display font-bold text-[15.5px] text-[#E5484D] dark:text-[#F06469] leading-snug">
+                    {timeGreeting.local}
+                  </span>
+                  <span className="text-xs text-[#63636B] dark:text-[#A1A1AA] truncate">
+                    {timeGreeting.phonetic}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0 flex-nowrap">
+                <button
+                  type="button"
+                  onClick={() => handleSpeak(timeGreeting.local, `greeting-${selectedCountry.code}`)}
+                  className={`w-9 h-9 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                    speakingState.isSpeaking && speakingState.speakingId === `greeting-${selectedCountry.code}`
+                      ? 'bg-[#E5484D] text-white'
+                      : 'bg-[#18181B] dark:bg-[#F4F4F5] hover:bg-[#E5484D] text-white dark:text-[#111113] dark:hover:text-white'
+                  }`}
+                  title="Escuchar saludo"
+                  aria-label={`Escuchar saludo ${timeGreeting.local}`}
+                >
+                  <AudioWaveIndicator
+                    isPlaying={speakingState.isSpeaking && speakingState.speakingId === `greeting-${selectedCountry.code}`}
+                    size="sm"
+                    colorClass="text-current"
+                  />
+                </button>
+                {onOpenBigScreen && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenBigScreen({
+                        kind: 'phrase',
+                        kicker: timeGreeting.momentLabel,
+                        primaryText: timeGreeting.local,
+                        secondaryText: timeGreeting.spanish,
+                        phonetic: timeGreeting.phonetic,
+                        speakText: timeGreeting.local,
+                      })
+                    }
+                    className="w-9 h-9 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#FECDD3] dark:border-[#542228] hover:bg-[#FFE4E6] text-[#E5484D] dark:text-[#F06469] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    title="Mostrar saludo en grande"
+                    aria-label="Mostrar saludo en grande"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Active Search Result Bar */}
           {searchQuery.trim() && (
@@ -488,150 +577,170 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             </div>
           )}
 
-          {/* Phrases list */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-            {filteredPhrases.map((phrase) => {
-              const isSaved = customCards.some(
-                (c) =>
-                  c.vi.trim().toLowerCase() === phrase.vietnamese.trim().toLowerCase() ||
-                  c.es.trim().toLowerCase() === phrase.spanish.trim().toLowerCase()
-              );
-              const isPlayingThis = speakingState.isSpeaking && speakingState.speakingId === `phrase-${phrase.id}`;
+          {/* Scannable Expandable Phrase List */}
+          {filteredPhrases.length > 0 && (
+            <div className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl divide-y divide-[#F0F0F4] dark:divide-[#25252C] overflow-hidden shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none">
+              {filteredPhrases.map((phrase) => {
+                const isSaved = customCards.some(
+                  (c) =>
+                    c.vi.trim().toLowerCase() === phrase.vietnamese.trim().toLowerCase() ||
+                    c.es.trim().toLowerCase() === phrase.spanish.trim().toLowerCase()
+                );
+                const isPlayingThis =
+                  speakingState.isSpeaking && speakingState.speakingId === `phrase-${phrase.id}`;
+                const isExpanded = Boolean(expandedRowIds[phrase.id]);
 
-              return (
-                <div
-                  key={phrase.id}
-                  className={`rounded-2xl p-4 sm:p-5 border transition-colors flex flex-col justify-between min-w-0 break-words shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none ${
-                    phrase.isCustom
-                      ? 'bg-[#FFF7F7] dark:bg-[#221618] border-[#FECDD3] dark:border-[#542228]'
-                      : 'bg-white dark:bg-[#1A1A1E] border-[#ECECF0] dark:border-[#2B2B33] hover:border-[#D4D4DC] dark:hover:border-[#3A3A44]'
-                  }`}
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA]">
-                        {phrase.isCustom
-                          ? 'Guardada'
-                          : phrase.priority
-                          ? `${PHRASE_CATEGORY_LABELS[phrase.category] || phrase.category} · Esencial`
-                          : PHRASE_CATEGORY_LABELS[phrase.category] || phrase.category}
-                      </span>
+                return (
+                  <div
+                    key={phrase.id}
+                    className={`transition-colors ${
+                      phrase.isCustom ? 'bg-[#FFFDFD] dark:bg-[#201618]' : ''
+                    } ${isExpanded ? 'bg-[#FAFAFB] dark:bg-[#16161A]' : ''}`}
+                  >
+                    {/* Compact Scannable Row (~78px) */}
+                    <div className="flex items-center justify-between gap-3 px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => togglePhraseRow(phrase.id)}
+                        aria-expanded={isExpanded}
+                        className="flex-1 min-w-0 text-left cursor-pointer group focus:outline-none"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[13.5px] font-semibold text-[#18181B] dark:text-[#F4F4F5] leading-snug truncate">
+                            {phrase.spanish}
+                          </span>
+                          {isSaved && (
+                            <Star className="w-3 h-3 shrink-0 text-[#E5484D] dark:text-[#F06469] fill-current" />
+                          )}
+                        </div>
+                        <div className="text-[16px] sm:text-[17px] font-bold text-[#E5484D] dark:text-[#F06469] leading-snug mt-0.5 break-words">
+                          {phrase.vietnamese}
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[12px] text-[#63636B] dark:text-[#A1A1AA]">
+                          <span className="truncate">{phrase.phonetic}</span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className={`w-3.5 h-3.5 shrink-0 text-[#8E8E98] transition-transform duration-150 ${
+                              isExpanded ? 'rotate-180 text-[#E5484D]' : 'group-hover:text-[#18181B]'
+                            }`}
+                          />
+                        </div>
+                      </button>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        {phrase.isCustom && (
+                      {/* 1-Tap Fixed-Size Circular Audio Button (0 layout shift) */}
+                      <button
+                        type="button"
+                        onClick={() => handleSpeak(phrase.vietnamese, `phrase-${phrase.id}`)}
+                        className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 active:scale-95 ${
+                          isPlayingThis
+                            ? 'bg-[#E5484D] text-white'
+                            : 'bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E5484D] text-[#18181B] dark:text-[#F4F4F5] hover:text-white'
+                        }`}
+                        title={
+                          isPlayingThis
+                            ? 'Detener audio'
+                            : `Escuchar «${phrase.spanish}»`
+                        }
+                        aria-label={
+                          isPlayingThis
+                            ? `Detener pronunciación de ${phrase.spanish}`
+                            : `Escuchar pronunciación de ${phrase.spanish}`
+                        }
+                      >
+                        <AudioWaveIndicator
+                          isPlaying={isPlayingThis}
+                          size="sm"
+                          colorClass="text-current"
+                        />
+                      </button>
+                    </div>
+
+                    {/* Smooth Expanded Action & Note Drawer */}
+                    {isExpanded && (
+                      <div className="px-4 pb-3.5 pt-0.5 space-y-2.5 animate-fade-in">
+                        {phrase.toneTip && (
+                          <p className="text-[12.5px] text-[#52525B] dark:text-[#C8C8D0] leading-relaxed bg-white dark:bg-[#1E1E24] border border-[#ECECF0] dark:border-[#2B2B33] rounded-xl px-3 py-2">
+                            {phrase.toneTip}
+                          </p>
+                        )}
+
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
-                            onClick={() => handleDeleteCustom(phrase.id)}
-                            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8E8E98] hover:text-[#E5484D] transition-colors cursor-pointer hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619]"
-                            title="Eliminar frase guardada"
-                            aria-label="Eliminar frase guardada"
+                            onClick={() => {
+                              if (onOpenBigScreen) {
+                                onOpenBigScreen({
+                                  kind: 'phrase',
+                                  kicker: `En ${selectedCountry.language.nameEs.toLowerCase()}`,
+                                  primaryText: phrase.vietnamese,
+                                  secondaryText: phrase.spanish,
+                                  phonetic: phrase.phonetic,
+                                  note: phrase.toneTip,
+                                  speakText: phrase.vietnamese,
+                                });
+                              } else {
+                                handleSendToConversation(phrase);
+                              }
+                            }}
+                            className="min-h-[36px] px-3 rounded-full bg-[#18181B] dark:bg-[#F4F4F5] hover:bg-[#27272A] text-white dark:text-[#111113] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>En grande</span>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleToggleFavoritePhrase(phrase)}
-                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                            isSaved
-                              ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469]'
-                              : 'text-[#8E8E98] hover:text-[#E5484D] hover:bg-[#F3F3F5] dark:hover:bg-[#232329]'
-                          }`}
-                          title={isSaved ? 'Guardada en tus atajos' : 'Guardar en tus atajos'}
-                          aria-label={isSaved ? 'Quitar de guardadas' : 'Guardar frase'}
-                        >
-                          <Star className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-                        </button>
-                      </div>
-                    </div>
 
-                    <h4 className="font-display font-bold text-[16px] sm:text-[17px] text-[#18181B] dark:text-[#F4F4F5] leading-snug break-words">
-                      {phrase.spanish}
-                    </h4>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(phrase.vietnamese, phrase.id)}
+                            className="min-h-[36px] min-w-[88px] px-3 rounded-full bg-white dark:bg-[#232329] border border-[#E7E7EC] dark:border-[#32323C] hover:bg-[#F3F3F5] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {copiedId === phrase.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 stroke-[2.5]" />
+                                <span className="text-emerald-700 dark:text-emerald-400">Copiado</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 shrink-0 text-[#63636B] dark:text-[#A1A1AA]" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
 
-                    <div className="pt-0.5 space-y-1">
-                      <div className="text-[19px] sm:text-xl font-bold text-[#E5484D] dark:text-[#F06469] tracking-[-0.01em] break-words">
-                        {phrase.vietnamese}
-                      </div>
-                      <div className="text-[13px] text-[#63636B] dark:text-[#A1A1AA] break-words">
-                        <span className="mr-1">Fonética:</span>
-                        <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">{phrase.phonetic}</strong>
-                      </div>
-                    </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleFavoritePhrase(phrase)}
+                            className={`min-h-[36px] px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                              isSaved
+                                ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] border-[#FECDD3] dark:border-[#542228]'
+                                : 'bg-white dark:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] border-[#E7E7EC] dark:border-[#32323C] hover:text-[#18181B]'
+                            }`}
+                          >
+                            <Star className={`w-3.5 h-3.5 shrink-0 ${isSaved ? 'fill-current' : ''}`} />
+                            <span>{isSaved ? 'Guardada' : 'Guardar'}</span>
+                          </button>
 
-                    {phrase.toneTip && (
-                      <p className="text-[13px] text-[#63636B] dark:text-[#A1A1AA] leading-relaxed pt-0.5">
-                        {phrase.toneTip}
-                      </p>
+                          {phrase.isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustom(phrase.id)}
+                              className="min-h-[36px] px-2.5 rounded-full text-xs font-semibold text-[#8E8E98] hover:text-[#E5484D] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              aria-label="Eliminar frase guardada"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          <span className="ml-auto text-[11px] font-medium text-[#8E8E98] dark:text-[#71717A] hidden sm:inline">
+                            {PHRASE_CATEGORY_LABELS[phrase.category] || phrase.category}
+                          </span>
+                        </div>
+                      </div>
                     )}
                   </div>
-
-                  <div className="flex items-center gap-1.5 sm:gap-2 pt-3.5 mt-3.5 border-t border-[#F0F0F4] dark:border-[#25252C] flex-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => handleSpeak(phrase.vietnamese, `phrase-${phrase.id}`)}
-                      className={`flex-1 min-w-0 min-h-[38px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                        isPlayingThis
-                          ? 'bg-[#E5484D] text-white'
-                          : 'bg-[#18181B] dark:bg-[#F4F4F5] hover:bg-[#E5484D] dark:hover:bg-[#E5484D] text-white dark:text-[#111113] dark:hover:text-white'
-                      }`}
-                      title={`Reproducir pronunciación en ${selectedCountry.language.nameEs.toLowerCase()}`}
-                    >
-                      <AudioWaveIndicator
-                        isPlaying={isPlayingThis}
-                        size="sm"
-                        colorClass="text-current"
-                      />
-                      <span>{isPlayingThis ? 'Parar' : 'Escuchar'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onOpenBigScreen) {
-                          onOpenBigScreen({
-                            kind: 'phrase',
-                            kicker: `En ${selectedCountry.language.nameEs.toLowerCase()}`,
-                            primaryText: phrase.vietnamese,
-                            secondaryText: phrase.spanish,
-                            phonetic: phrase.phonetic,
-                            note: phrase.toneTip,
-                            speakText: phrase.vietnamese,
-                          });
-                        } else {
-                          handleSendToConversation(phrase);
-                        }
-                      }}
-                      className="shrink-0 min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
-                      title="Mostrar esta frase a pantalla completa con alto contraste"
-                    >
-                      <Maximize2 className="w-3.5 h-3.5 shrink-0 text-[#E5484D] dark:text-[#F06469]" />
-                      <span>En grande</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(phrase.vietnamese, phrase.id)}
-                      className="shrink-0 min-w-[90px] min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#EAEAEE] dark:hover:bg-[#2C2C34] active:scale-95 text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                      title="Copiar texto"
-                    >
-                      {copiedId === phrase.id ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 stroke-[2.5]" />
-                          <span className="text-emerald-700 dark:text-emerald-400">Copiado</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5 shrink-0 text-[#63636B] dark:text-[#A1A1AA]" />
-                          <span>Copiar</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {filteredPhrases.length === 0 && (
             <div className="text-center py-10 px-4 bg-white dark:bg-[#1A1A1E] rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] text-[#63636B] dark:text-[#A1A1AA] text-sm space-y-3">

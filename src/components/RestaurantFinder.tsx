@@ -48,6 +48,10 @@ import { CitySelectionModal } from './CitySelectionModal';
 import { useItineraryState } from '../utils/useItineraryState';
 import { getRobustBrowserGeolocation, getSmartGeolocation } from '../utils/geolocation';
 import { CITY_COORDINATES_MAP, VietnamCityDestination } from '../data/cities';
+import {
+  getDestinationTimeContext,
+  getRestaurantDietaryAlert,
+} from '../utils/travelIntelligence';
 
 interface RestaurantFinderProps {
   ratesData: ExchangeRatesData;
@@ -100,6 +104,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
   const [liveQueryKey, setLiveQueryKey] = useState<string>('');
   const [isLoadingLive, setIsLoadingLive] = useState<boolean>(false);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [isDietaryDetailOpen, setIsDietaryDetailOpen] = useState<boolean>(false);
 
   useScrollLock(Boolean(showAddToItineraryModal));
 
@@ -117,6 +122,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
     setLiveQueryKey('');
     setLiveError(null);
     setUserCoords(null);
+    setIsDietaryDetailOpen(false);
   }, [selectedCountry.code, selectedCountry.capital, selectedCountry.cities]);
 
   const showToast = useCallback((msg: string) => {
@@ -151,6 +157,16 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
   }, [selectedCity, userCoords, cityCoordsLookup, fallbackCenter]);
 
   const allowGoogleMaps = isGoogleMapsAllowedForCountry(selectedCountry);
+
+  const timeContext = useMemo(
+    () => getDestinationTimeContext(selectedCountry.timeZone),
+    [selectedCountry.timeZone]
+  );
+
+  const dietaryAlert = useMemo(
+    () => getRestaurantDietaryAlert(selectedCountry.code, cuisineFilter, activeQuery || searchInput),
+    [selectedCountry.code, cuisineFilter, activeQuery, searchInput]
+  );
 
   // Translate dropdown cuisine filter into a search hint when user selects a cuisine without typing
   const cuisineSearchTerm = useMemo(() => {
@@ -728,14 +744,14 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Compact Single-Row Filters */}
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:flex-wrap">
-          <div className="relative">
+        {/* Row 2: Single-row horizontally scrollable filters + smart meal-time chip */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          <div className="relative shrink-0">
             <select
               aria-label="Tipo de cocina"
               value={cuisineFilter}
               onChange={(e) => setCuisineFilter(e.target.value as CuisineFilterType)}
-              className="w-full sm:w-auto appearance-none min-h-[38px] pl-3.5 pr-8 rounded-full bg-[#F5F5F7] dark:bg-[#232329] border border-transparent hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] cursor-pointer"
+              className="w-[108px] sm:w-auto truncate appearance-none min-h-[36px] pl-3 pr-7 rounded-full bg-[#F5F5F7] dark:bg-[#232329] border border-transparent hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] cursor-pointer"
             >
               {CUISINE_OPTIONS_CONFIG.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -743,34 +759,52 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
                 </option>
               ))}
             </select>
-            <ChevronDown className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+            <ChevronDown className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
           </div>
 
-          <div className="relative">
+          <div className="relative shrink-0">
             <select
               aria-label="Presupuesto"
               value={budgetPref}
               onChange={(e) => setBudgetPref(e.target.value as BudgetPreference)}
-              className="w-full sm:w-auto appearance-none min-h-[38px] pl-3.5 pr-8 rounded-full bg-[#F5F5F7] dark:bg-[#232329] border border-transparent hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] cursor-pointer"
+              className="w-[92px] sm:w-auto truncate appearance-none min-h-[36px] pl-3 pr-7 rounded-full bg-[#F5F5F7] dark:bg-[#232329] border border-transparent hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] focus:outline-none focus:border-[#E5484D] cursor-pointer"
             >
               <option value="all">Precio</option>
               <option value="budget">€ Económico</option>
               <option value="moderate">€€ Moderado</option>
               <option value="fine">€€€ Especial</option>
             </select>
-            <ChevronDown className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+            <ChevronDown className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
           </div>
 
           <button
             type="button"
             onClick={() => setOnlyOpenNow((v) => !v)}
-            className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+            className={`shrink-0 min-h-[36px] px-3 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
               onlyOpenNow
                 ? 'bg-[#E5484D] text-white border-[#E5484D]'
                 : 'bg-[#F5F5F7] dark:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] border-transparent hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
             }`}
           >
             Abierto ahora
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (timeContext.mealMoment === 'breakfast' || timeContext.mealMoment === 'snack') {
+                setCuisineFilter('cafe');
+                setSearchInput('');
+                setActiveQuery('');
+              } else {
+                setOnlyOpenNow(true);
+                setCuisineFilter('all');
+              }
+            }}
+            title={`${timeContext.destTimeFormatted} en ${selectedCountry.nameEs}: ${timeContext.mealSuggestion}`}
+            className="shrink-0 min-h-[36px] px-3 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#FFE4E6] dark:hover:bg-[#381B1F] text-[#E5484D] dark:text-[#F06469] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums"
+          >
+            {timeContext.destTimeFormatted} · {timeContext.mealLabel}
           </button>
 
           {hasActiveFilters && (
@@ -783,7 +817,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
                 setSearchInput('');
                 setActiveQuery('');
               }}
-              className="min-h-[38px] px-2.5 text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline cursor-pointer"
+              className="shrink-0 min-h-[36px] px-2 text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline cursor-pointer whitespace-nowrap"
             >
               Limpiar
             </button>
@@ -791,29 +825,56 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
         </div>
       </div>
 
-      {/* Quick Allergy Card Banner (Compact 2B Utility Strip) */}
+      {/* Slim 1-Row Allergy Strip OR Expandable Contextual Hidden-Ingredient Alert */}
       {onNavigateToAllergies && (
-        <div className="px-4 py-3 rounded-2xl bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] shadow-[0_1px_3px_rgba(24,24,27,0.03)] flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center shrink-0">
-              <ShieldAlert className="w-4 h-4" />
+        <div
+          className={`px-3.5 py-2.5 rounded-2xl border transition-colors ${
+            dietaryAlert
+              ? 'bg-[#FFF7F7] dark:bg-[#241618] border-[#FECDD3] dark:border-[#542228]'
+              : 'bg-white dark:bg-[#1A1A1E] border-[#ECECF0] dark:border-[#2B2B33]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ShieldAlert className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0" />
+              <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] truncate">
+                {dietaryAlert
+                  ? `${dietaryAlert.headline} en ${selectedCountry.nameEs}`
+                  : `¿Alergias o dieta? Ficha en ${selectedCountry.language.nameEs}`}
+              </p>
             </div>
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-[#18181B] dark:text-[#F4F4F5] truncate">
-                Ficha de alergias en {selectedCountry.language.nameEs}
-              </p>
-              <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] truncate">
-                Frases grandes y claras para enseñar en mesa sin dudas
-              </p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {dietaryAlert && (
+                <button
+                  type="button"
+                  onClick={() => setIsDietaryDetailOpen((v) => !v)}
+                  aria-expanded={isDietaryDetailOpen}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] cursor-pointer whitespace-nowrap py-1"
+                >
+                  <span>{isDietaryDetailOpen ? 'Ocultar' : 'Detalles'}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${isDietaryDetailOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onNavigateToAllergies}
+                className="min-h-[32px] px-3 rounded-full border border-[#E5484D]/35 dark:border-[#F06469]/40 bg-[#FFF1F2]/70 dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {dietaryAlert ? 'Ficha' : 'Abrir ficha'}
+              </button>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onNavigateToAllergies}
-            className="min-h-[36px] px-3.5 rounded-full border border-[#E5484D]/35 dark:border-[#F06469]/40 bg-[#FFF1F2]/70 dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            Mostrar al camarero
-          </button>
+
+          {dietaryAlert && isDietaryDetailOpen && (
+            <ul className="mt-2 pt-2 border-t border-[#FECDD3]/60 dark:border-[#542228] space-y-1 text-xs text-[#52525B] dark:text-[#D4D4D8] leading-relaxed">
+              {dietaryAlert.traps.map((trap, idx) => (
+                <li key={idx}>• {trap}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

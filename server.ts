@@ -2913,6 +2913,363 @@ Reglas estrictas:
   };
 }
 
+// Live Hotel & Accommodation Search + GPS Reverse Geocoding
+const hotelSearchCache = new Map<string, { timestamp: number; results: any[]; source: string }>();
+const NON_LATIN_TAXI_LANGS = new Set(['ja', 'ko', 'th', 'zh', 'ar', 'hi', 'el', 'he', 'ru']);
+
+function extractCityFromGoogleComponents(components: any[], fallbackCity: string): string {
+  if (!Array.isArray(components)) return fallbackCity;
+  const locality = components.find((c: any) => Array.isArray(c.types) && c.types.includes('locality'));
+  if (locality?.longText) return String(locality.longText).trim();
+  const admin1 = components.find(
+    (c: any) => Array.isArray(c.types) && c.types.includes('administrative_area_level_1')
+  );
+  if (admin1?.longText) return String(admin1.longText).trim();
+  return fallbackCity;
+}
+
+app.post('/api/hotels/search', async (req, res) => {
+  const {
+    query = '',
+    city = '',
+    countryCode = '',
+    countryName = '',
+    localLangCode = '',
+    lat = null,
+    lng = null,
+  } = req.body || {};
+
+  const cleanQuery = typeof query === 'string' ? query.trim() : '';
+  if (cleanQuery.length < 2) {
+    return res.json({ success: true, results: [], source: 'empty_query' });
+  }
+
+  const cleanCity = typeof city === 'string' ? city.trim() : '';
+  const cleanCountry = typeof countryName === 'string' ? countryName.trim() : '';
+  const cleanCountryCode = typeof countryCode === 'string' ? countryCode.trim().toUpperCase() : '';
+  const cleanLocalLang = typeof localLangCode === 'string' ? localLangCode.split('-')[0].toLowerCase() : '';
+  const numLat = typeof lat === 'number' && Number.isFinite(lat) ? lat : null;
+  const numLng = typeof lng === 'number' && Number.isFinite(lng) ? lng : null;
+
+  const cacheKey = `${cleanCountryCode}|${cleanCity}|${cleanQuery.toLowerCase()}`;
+  const cached = hotelSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < 15 * 60 * 1000) {
+    return res.json({ success: true, results: cached.results, source: `${cached.source}_cache` });
+  }
+
+  const googleApiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+  const prohibited = isProhibitedTerritory(cleanCountryCode, cleanCountry);
+
+  // Path 1: Google Places API (New) — fast, high-precision lodging & address lookup
+  if (googleApiKey && !prohibited) {
+    try {
+      const textQuery = [cleanQuery, cleanCity, cleanCountry].filter(Boolean).join(' ');
+      const fieldMask = [
+        'places.id',
+        'places.displayName',
+        'places.formattedAddress',
+        'places.internationalPhoneNumber',
+        'places.nationalPhoneNumber',
+        'places.location',
+        'places.rating',
+        'places.addressComponents',
+        'places.googleMapsUri',
+        'places.primaryTypeDisplayName',
+      ].join(',');
+
+      const baseBody: any = {
+        textQuery,
+        maxResultCount: 6,
+      };
+      if (cleanCountryCode.length === 2) {
+        baseBody.regionCode = cleanCountryCode;
+      }
+      if (numLat !== null && numLng !== null) {
+        baseBody.locationBias = {
+          circle: {
+            center: { latitude: numLat, longitude: numLng },
+            radius: 35000,
+          },
+        };
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+
+      const needLocalScript = NON_LATIN_TAXI_LANGS.has(cleanLocalLang);
+
+      const [esResp, localResp] = await Promise.all([
+        fetch('https://places.googleapis.com/v1/places:searchText', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': googleApiKey,
+            'X-Goog-FieldMask': fieldMask,
+          },
+          body: JSON.stringify({ ...baseBody, languageCode: 'es' }),
+        }),
+        needLocalScript
+          ? fetch('https://places.googleapis.com/v1/places:searchText', {
+              method: 'POST',
+              signal: controller.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Goog-Api-Key': googleApiKey,
+                'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress',
+              },
+              body: JSON.stringify({ ...baseBody, languageCode: cleanLocalLang }),
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      clearTimeout(timer);
+
+      if (esResp.ok) {
+        const esData: any = await esResp.json();
+        const localById = new Map<string, { name?: string; address?: string }>();
+        if (localResp && localResp.ok) {
+          const localData: any = await localResp.json().catch(() => null);
+          if (Array.isArray(localData?.places)) {
+            for (const lp of localData.places) {
+              if (lp?.id) {
+                localById.set(lp.id, {
+                  name: lp.displayName?.text,
+                  address: lp.formattedAddress,
+                });
+              }
+            }
+          }
+        }
+
+        if (Array.isArray(esData?.places) && esData.places.length > 0) {
+          const results = esData.places.slice(0, 6).map((p: any, idx: number) => {
+            const localInfo = p.id ? localById.get(p.id) : undefined;
+            const localAddr = localInfo?.address && localInfo.address !== p.formattedAddress
+              ? localInfo.address
+              : undefined;
+            return {
+              id: p.id || `gplace-${idx}`,
+              name: p.displayName?.text || cleanQuery,
+              address: p.formattedAddress || '',
+              localAddress: localAddr,
+              city: extractCityFromGoogleComponents(p.addressComponents, cleanCity || cleanCountry),
+              phone: p.internationalPhoneNumber || p.nationalPhoneNumber || '',
+              lat: p.location?.latitude,
+              lng: p.location?.longitude,
+              rating: typeof p.rating === 'number' ? p.rating : undefined,
+              mapsUrl: p.googleMapsUri || undefined,
+              typeLabel: p.primaryTypeDisplayName?.text || 'Alojamiento',
+              source: 'google_places',
+            };
+          });
+
+          hotelSearchCache.set(cacheKey, { timestamp: Date.now(), results, source: 'google_places' });
+          return res.json({ success: true, results, source: 'google_places' });
+        }
+      }
+    } catch (err: any) {
+      console.warn('Hotel Places search error, falling back to OSM:', err?.message);
+    }
+  }
+
+  // Path 2: OpenStreetMap Nominatim live search (works globally including Vietnam & China)
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const params = new URLSearchParams({
+      q: [cleanQuery, cleanCity, cleanCountry].filter(Boolean).join(', '),
+      format: 'jsonv2',
+      addressdetails: '1',
+      extratags: '1',
+      limit: '6',
+    });
+    if (cleanCountryCode.length === 2) {
+      params.set('countrycodes', cleanCountryCode.toLowerCase());
+    }
+
+    const osmResp = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'TravelCompanionApp/1.0 (https://aistudio.google.com)',
+        'Accept-Language': 'es,en',
+      },
+    });
+    clearTimeout(timer);
+
+    if (osmResp.ok) {
+      const osmData: any = await osmResp.json();
+      if (Array.isArray(osmData) && osmData.length > 0) {
+        const results = osmData.slice(0, 6).map((item: any, idx: number) => {
+          const addr = item.address || {};
+          const extra = item.extratags || {};
+          const detectedCity =
+            addr.city || addr.town || addr.village || addr.municipality || addr.state || cleanCity;
+          const street = [addr.road, addr.house_number].filter(Boolean).join(' ');
+          const district = addr.suburb || addr.quarter || addr.neighbourhood || addr.city_district || '';
+          const formattedAddr =
+            [street, district, detectedCity].filter(Boolean).join(', ') || item.display_name || '';
+          const displayName =
+            (item.name && String(item.name).trim()) ||
+            (typeof item.display_name === 'string' ? item.display_name.split(',')[0].trim() : cleanQuery);
+
+          return {
+            id: `osm-hotel-${item.place_id || idx}`,
+            name: displayName,
+            address: formattedAddr,
+            city: detectedCity || cleanCity,
+            phone: extra['contact:phone'] || extra.phone || '',
+            lat: parseFloat(item.lat),
+            lng: parseFloat(item.lon),
+            typeLabel: item.type === 'hotel' || item.type === 'hostel' || item.type === 'guest_house'
+              ? 'Alojamiento'
+              : 'Dirección',
+            source: 'osm_nominatim',
+          };
+        });
+
+        hotelSearchCache.set(cacheKey, { timestamp: Date.now(), results, source: 'osm_nominatim' });
+        return res.json({ success: true, results, source: 'osm_nominatim' });
+      }
+    }
+  } catch (err: any) {
+    console.warn('Hotel OSM search error:', err?.message);
+  }
+
+  return res.json({ success: true, results: [], source: 'none' });
+});
+
+app.post('/api/hotels/reverse', async (req, res) => {
+  const { lat, lng, countryCode = '', countryName = '', localLangCode = '' } = req.body || {};
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return res.status(400).json({ success: false, error: 'Coordenadas inválidas' });
+  }
+
+  const cleanCountryCode = typeof countryCode === 'string' ? countryCode.trim().toUpperCase() : '';
+  const cleanCountry = typeof countryName === 'string' ? countryName.trim() : '';
+  const cleanLocalLang = typeof localLangCode === 'string' ? localLangCode.split('-')[0].toLowerCase() : '';
+  const googleApiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+  const prohibited = isProhibitedTerritory(cleanCountryCode, cleanCountry);
+
+  // Path 1: Google Places Nearby Lodging within 120m (detects exact hotel you're standing in!)
+  if (googleApiKey && !prohibited) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      const nearbyResp = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': googleApiKey,
+          'X-Goog-FieldMask':
+            'places.id,places.displayName,places.formattedAddress,places.internationalPhoneNumber,places.location,places.addressComponents,places.googleMapsUri,places.rating',
+        },
+        body: JSON.stringify({
+          includedTypes: ['lodging'],
+          maxResultCount: 3,
+          languageCode: 'es',
+          locationRestriction: {
+            circle: {
+              center: { latitude: lat, longitude: lng },
+              radius: 140,
+            },
+          },
+        }),
+      });
+      clearTimeout(timer);
+
+      if (nearbyResp.ok) {
+        const nearbyData: any = await nearbyResp.json();
+        const first = Array.isArray(nearbyData?.places) ? nearbyData.places[0] : null;
+        if (first && first.displayName?.text && first.formattedAddress) {
+          return res.json({
+            success: true,
+            source: 'google_nearby_lodging',
+            hotel: {
+              name: first.displayName.text,
+              address: first.formattedAddress,
+              city: extractCityFromGoogleComponents(first.addressComponents, ''),
+              phone: first.internationalPhoneNumber || '',
+              lat: first.location?.latitude ?? lat,
+              lng: first.location?.longitude ?? lng,
+              rating: typeof first.rating === 'number' ? first.rating : undefined,
+              mapsUrl: first.googleMapsUri || undefined,
+            },
+          });
+        }
+      }
+    } catch (err: any) {
+      console.warn('Hotel reverse nearby error:', err?.message);
+    }
+  }
+
+  // Path 2: OpenStreetMap Nominatim Reverse Geocode (works everywhere, detects building + exact street)
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lon: String(lng),
+      format: 'jsonv2',
+      zoom: '18',
+      addressdetails: '1',
+      extratags: '1',
+    });
+
+    const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'TravelCompanionApp/1.0 (https://aistudio.google.com)',
+        'Accept-Language': cleanLocalLang ? `${cleanLocalLang},es,en` : 'es,en',
+      },
+    });
+    clearTimeout(timer);
+
+    if (resp.ok) {
+      const data: any = await resp.json();
+      const addr = data?.address || {};
+      const extra = data?.extratags || {};
+      const detectedCity = addr.city || addr.town || addr.village || addr.municipality || addr.state || '';
+      const street = [addr.road, addr.house_number].filter(Boolean).join(' ');
+      const district = addr.suburb || addr.quarter || addr.neighbourhood || '';
+      const buildingName =
+        (data?.name && String(data.name).trim()) ||
+        addr.hotel ||
+        addr.hostel ||
+        addr.building ||
+        (street ? `Alojamiento en ${street}` : 'Mi alojamiento');
+
+      return res.json({
+        success: true,
+        source: 'osm_reverse',
+        hotel: {
+          name: buildingName,
+          address: [street, district, detectedCity].filter(Boolean).join(', ') || data?.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+          city: detectedCity,
+          phone: extra['contact:phone'] || extra.phone || '',
+          lat,
+          lng,
+        },
+      });
+    }
+  } catch (err: any) {
+    console.warn('Hotel OSM reverse error:', err?.message);
+  }
+
+  return res.json({
+    success: true,
+    source: 'gps_coords',
+    hotel: {
+      name: 'Mi alojamiento',
+      address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      city: '',
+      lat,
+      lng,
+    },
+  });
+});
+
 // Photo Proxy Endpoint to safely serve Places API (New) photos without exposing server key
 app.get('/api/restaurants/photo', async (req, res) => {
   const { ref, maxwidth = '1200' } = req.query;

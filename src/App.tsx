@@ -11,6 +11,7 @@ import { RestaurantFinder } from './components/RestaurantFinder';
 import { TripPlanner } from './components/TripPlanner';
 import { FreeTourGuide } from './components/FreeTourGuide';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { Footer } from './components/Footer';
 import { PermissionsModal } from './components/PermissionsModal';
 import { EmergencyModal } from './components/EmergencyModal';
 import { VoiceSettingsModal } from './components/VoiceSettingsModal';
@@ -528,57 +529,14 @@ export default function App() {
       {/* Fixed Bottom Navigation for Mobile Devices */}
       <MobileBottomNav activeTab={activeTab} setActiveTab={handleTabChange} />
 
-      {/* Quiet Typographic Utility Footer */}
-      <footer className="border-t border-[#ECECF0] dark:border-[#26262E] text-[#63636B] dark:text-[#A1A1AA] pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:py-4 text-xs">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-y-2 gap-x-6">
-          <div className="flex items-center gap-3.5">
-            <button
-              type="button"
-              onClick={() => setIsCountryModalOpen(true)}
-              className="hover:text-[#18181B] dark:hover:text-white transition-colors cursor-pointer"
-              title="Cambiar país de destino"
-            >
-              {selectedCountry.flag} {selectedCountry.nameEs}{' '}
-              <strong className="font-semibold text-[#18181B] dark:text-[#F4F4F5] tabular-nums ml-1">
-                {destinationTime || '--:--'}
-              </strong>
-            </button>
-            <span aria-hidden="true" className="text-[#D4D4DC] dark:text-[#3A3A44]">·</span>
-            <span>
-              España{' '}
-              <strong className="font-semibold text-[#18181B] dark:text-[#F4F4F5] tabular-nums ml-1">
-                {spainTime || '--:--'}
-              </strong>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3.5">
-            <a
-              href={`tel:${selectedCountry.emergency.ambulance}`}
-              className="text-[#E5484D] dark:text-[#F06469] hover:underline font-medium whitespace-nowrap"
-              title={`Llamar a ambulancia en ${selectedCountry.nameEs} (${selectedCountry.emergency.ambulance})`}
-            >
-              Ambulancia <strong className="tabular-nums ml-0.5">{selectedCountry.emergency.ambulance}</strong>
-            </a>
-            <span aria-hidden="true" className="text-[#D4D4DC] dark:text-[#3A3A44]">·</span>
-            <a
-              href={`tel:${selectedCountry.emergency.police}`}
-              className="text-[#18181B] dark:text-[#F4F4F5] hover:underline font-medium whitespace-nowrap"
-              title={`Llamar a policía en ${selectedCountry.nameEs} (${selectedCountry.emergency.police})`}
-            >
-              Policía <strong className="tabular-nums ml-0.5">{selectedCountry.emergency.police}</strong>
-            </a>
-            <span aria-hidden="true" className="text-[#D4D4DC] dark:text-[#3A3A44]">·</span>
-            <button
-              type="button"
-              onClick={() => setIsEmergencyModalOpen(true)}
-              className="text-[#E5484D] dark:text-[#F06469] font-semibold hover:underline cursor-pointer whitespace-nowrap"
-            >
-              Embajada SOS
-            </button>
-          </div>
-        </div>
-      </footer>
+      {/* Redesigned Style 2B Travel Utility Footer */}
+      <Footer
+        selectedCountry={selectedCountry}
+        destinationTime={destinationTime}
+        spainTime={spainTime}
+        onOpenCountryModal={() => setIsCountryModalOpen(true)}
+        onOpenEmergencyModal={() => setIsEmergencyModalOpen(true)}
+      />
     </div>
   );
 }

@@ -12,6 +12,8 @@ import {
   Check,
   Minus,
   ReceiptText,
+  CreditCard,
+  Info,
 } from 'lucide-react';
 import { CurrencyCode, ExchangeRatesData } from '../types';
 import { CountryProfile } from '../data/countries';
@@ -22,6 +24,11 @@ import { getCurrencyInfo } from '../utils/currencyUtils';
 import { calculateHomeToLocalRate, formatLocalCurrency } from '../utils/countryUtils';
 import { useCountryEditorialPhotos } from '../utils/editorialImages';
 import { buildBanknoteVisualTheme } from '../utils/banknoteVisuals';
+import {
+  getShoppingCultureProfile,
+  computeShoppingCalculation,
+} from '../utils/shoppingCulture';
+import { getCurrencyPaymentInsight } from '../utils/travelIntelligence';
 import {
   EXPENSE_CATEGORIES,
   ExpenseCategory,
@@ -93,9 +100,21 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
   const [isEditingBudget, setIsEditingBudget] = useState<boolean>(false);
   const [budgetForeignInput, setBudgetForeignInput] = useState<string>('');
 
+  const shoppingCulture = useMemo(
+    () => getShoppingCultureProfile(selectedCountry),
+    [selectedCountry]
+  );
+
+  const paymentInsight = useMemo(
+    () => getCurrencyPaymentInsight(selectedCountry, selectedCurrency),
+    [selectedCountry, selectedCurrency]
+  );
+
   const [quotedInput, setQuotedInput] = useState<string>('');
-  const [targetDiscount, setTargetDiscount] = useState<number>(35);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(shoppingCulture.defaultPresetId);
   const [isBargainOpen, setIsBargainOpen] = useState<boolean>(false);
+  const [isPaymentTipsOpen, setIsPaymentTipsOpen] = useState<boolean>(false);
+  const [showAllStreetPrices, setShowAllStreetPrices] = useState<boolean>(false);
   const [isBanknoteGuideOpen, setIsBanknoteGuideOpen] = useState<boolean>(false);
   const [heroImgError, setHeroImgError] = useState<boolean>(false);
   const countryPhotos = useCountryEditorialPhotos(selectedCountry, isOnline);
@@ -109,6 +128,9 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
     setLocalInput('');
     setForeignAmount('');
     setQuotedInput('');
+    setSelectedPresetId(shoppingCulture.defaultPresetId);
+    setIsPaymentTipsOpen(false);
+    setShowAllStreetPrices(false);
     setSplitCount(1);
     setShowSplitControls(false);
     setIsAddingExpense(false);
@@ -117,7 +139,7 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
     setDailyBudgetLocal(
       getSavedDailyBudgetVnd(selectedCountry.code, selectedCountry.currency.defaultDailyBudget)
     );
-  }, [selectedCountry.code, selectedCountry.currency.defaultDailyBudget]);
+  }, [selectedCountry.code, selectedCountry.currency.defaultDailyBudget, shoppingCulture.defaultPresetId]);
 
   // Keep foreign equivalent in sync when reference currency or live rate updates
   useEffect(() => {
@@ -312,7 +334,11 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
     Math.round((todayLocal / Math.max(1, dailyBudgetLocal)) * 100)
   );
 
-  // Market bargaining calculations
+  // Country-aware shopping, Tax-Free, tipping & bargaining calculations
+  const activeShoppingPreset =
+    shoppingCulture.presets.find((p) => p.id === selectedPresetId) ||
+    shoppingCulture.presets[0];
+
   const rawQuoteVal = parseFloat(quotedInput.replace(/,/g, '.')) || 0;
   const parsedQuote =
     rawQuoteVal > 0
@@ -320,10 +346,15 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
         ? rawQuoteVal * 1000
         : rawQuoteVal
       : 0;
-  const initialCounterOffer =
-    parsedQuote > 0 ? Math.round((parsedQuote * (100 - targetDiscount)) / 100) : 0;
-  const fairDealMax =
-    parsedQuote > 0 ? Math.round((parsedQuote * (100 - (targetDiscount - 12))) / 100) : 0;
+
+  const shoppingCalc = useMemo(
+    () =>
+      computeShoppingCalculation(parsedQuote, activeShoppingPreset, shoppingCulture, {
+        useDecimals: !useThousands && homeToLocalRate < 20,
+        localCurrencyNameEs: localCurrency.nameEs,
+      }),
+    [parsedQuote, activeShoppingPreset, shoppingCulture, useThousands, homeToLocalRate, localCurrency.nameEs]
+  );
 
   const hasActiveConversion = totalLocal > 0;
 
@@ -512,17 +543,52 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
             <span className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA]">
               Toca billetes de {selectedCountry.nameEs} para sumar
             </span>
-            {selectedCountry.isVietnamLegacy && (
-              <button
-                type="button"
-                onClick={() => setIsBanknoteGuideOpen(true)}
-                className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>Guía 20k vs 500k</span>
-              </button>
-            )}
+            <div className="flex items-center gap-3 shrink-0">
+              {selectedCountry.isVietnamLegacy && (
+                <button
+                  type="button"
+                  onClick={() => setIsBanknoteGuideOpen(true)}
+                  className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>20k vs 500k</span>
+                </button>
+              )}
+              {(paymentInsight.zeroTrapWarning || paymentInsight.dccCardTip) && (
+                <button
+                  type="button"
+                  onClick={() => setIsPaymentTipsOpen((prev) => !prev)}
+                  aria-expanded={isPaymentTipsOpen}
+                  className="text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <Info className="w-3.5 h-3.5 shrink-0 text-[#E5484D] dark:text-[#F06469]" />
+                  <span>Consejos de pago</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      isPaymentTipsOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              )}
+            </div>
           </div>
+
+          {isPaymentTipsOpen && (paymentInsight.zeroTrapWarning || paymentInsight.dccCardTip) && (
+            <div className="rounded-xl bg-[#F4F4F6] dark:bg-[#222228] px-3.5 py-2.5 space-y-1.5 text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed animate-fade-in">
+              {paymentInsight.zeroTrapWarning && (
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <span>{paymentInsight.zeroTrapWarning}</span>
+                </div>
+              )}
+              {paymentInsight.dccCardTip && (
+                <div className="flex items-start gap-2">
+                  <CreditCard className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] shrink-0 mt-0.5" />
+                  <span>{paymentInsight.dccCardTip}</span>
+                </div>
+              )}
+            </div>
+          )}
 
           <div
             className={`grid gap-2.5 ${
@@ -733,7 +799,10 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
           </div>
 
           <div className="card-2b rounded-2xl divide-y divide-[#ECECF0] dark:divide-[#2B2B33] overflow-hidden">
-            {localCurrency.streetPrices.map((ref) => {
+            {(showAllStreetPrices
+              ? localCurrency.streetPrices
+              : localCurrency.streetPrices.slice(0, 3)
+            ).map((ref) => {
               const isSelected = totalLocal === ref.amount;
               const eqVal = homeToLocalRate > 0 ? ref.amount / homeToLocalRate : 0;
               return (
@@ -741,7 +810,7 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                   key={ref.label}
                   type="button"
                   onClick={() => setExactLocalAmount(ref.amount)}
-                  className={`w-full min-h-[54px] px-4 py-3 text-left transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                  className={`w-full min-h-[52px] px-4 py-3 text-left transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                     isSelected
                       ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#18181B] dark:text-white'
                       : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#FAFAFA] dark:hover:bg-[#222228] text-[#18181B] dark:text-[#F4F4F5]'
@@ -765,6 +834,26 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                 </button>
               );
             })}
+
+            {localCurrency.streetPrices.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setShowAllStreetPrices((prev) => !prev)}
+                aria-expanded={showAllStreetPrices}
+                className="w-full min-h-[42px] px-4 py-2 text-xs font-semibold text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5] hover:bg-[#FAFAFA] dark:hover:bg-[#222228] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span>
+                  {showAllStreetPrices
+                    ? 'Ver menos'
+                    : `Ver ${localCurrency.streetPrices.length - 3} referencias más`}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    showAllStreetPrices ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            )}
           </div>
         </section>
 
@@ -941,7 +1030,7 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
         </section>
       </div>
 
-      {/* SECTION 4: MARKET BARGAINING CALCULATOR (COLLAPSIBLE DISCLOSURE) */}
+      {/* SECTION 4: SMART COUNTRY-AWARE PRICING CALCULATOR (TAX-FREE / TIPPING / BARGAINING) */}
       <section className="pt-5 border-t border-[#ECECF0] dark:border-[#26262E]">
         <button
           type="button"
@@ -950,13 +1039,16 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
           className="w-full min-h-[48px] flex items-center justify-between gap-4 text-left group cursor-pointer"
         >
           <div className="min-w-0">
-            <h2 className="font-display font-bold text-base sm:text-lg text-[#18181B] dark:text-[#F4F4F5] tracking-[-0.015em] group-hover:text-[#E5484D] dark:group-hover:text-[#F06469] transition-colors">
-              Calculadora de descuentos y regateo
+            <div className="text-[11px] font-semibold text-[#71717A] dark:text-[#8E8E98]">
+              {shoppingCulture.cultureSummary}
+            </div>
+            <h2 className="font-display font-bold text-base sm:text-lg text-[#18181B] dark:text-[#F4F4F5] tracking-[-0.015em] group-hover:text-[#E5484D] dark:group-hover:text-[#F06469] transition-colors mt-0.5">
+              {shoppingCulture.title}
             </h2>
             <p className="text-[13px] text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
               {parsedQuote > 0 && !isBargainOpen
-                ? `Contraoferta sugerida: ${formatLocalCurrency(initialCounterOffer, selectedCountry, { compact: useThousands })} · Cierre justo: ${formatLocalCurrency(fairDealMax, selectedCountry, { compact: useThousands })}`
-                : `Calcula contraofertas o descuentos en mercados locales en ${localCurrency.code}`}
+                ? `${shoppingCalc.primaryLabel}: ${formatLocalCurrency(shoppingCalc.primaryAmount, selectedCountry, { compact: useThousands })} · ${shoppingCalc.secondaryLabel}: ${formatLocalCurrency(shoppingCalc.secondaryAmount, selectedCountry, { compact: useThousands })}`
+                : shoppingCulture.collapsedSubtitle}
             </p>
           </div>
 
@@ -972,6 +1064,10 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
 
         {isBargainOpen && (
           <div className="mt-4 space-y-4 animate-fade-in">
+            <p className="text-[13px] text-[#52525B] dark:text-[#A1A1AA] bg-[#F4F4F6] dark:bg-[#222228] rounded-xl px-3.5 py-2.5 leading-relaxed">
+              {shoppingCulture.culturalTip}
+            </p>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-xs text-[#63636B] dark:text-[#A1A1AA] mr-1">Ejemplo rápido:</span>
@@ -995,21 +1091,17 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
               </div>
 
               <div
-                className="inline-flex items-center p-1 bg-[#F3F3F5] dark:bg-[#232329] rounded-full"
+                className="inline-flex items-center p-1 bg-[#F3F3F5] dark:bg-[#232329] rounded-full max-w-full overflow-x-auto no-scrollbar"
                 role="group"
-                aria-label="Intensidad de descuento"
+                aria-label="Ajuste de precio"
               >
-                {[
-                  { pct: 20, label: 'Suave -20%' },
-                  { pct: 35, label: 'Estándar -35%' },
-                  { pct: 50, label: 'Mercado -50%' },
-                ].map((mode) => (
+                {shoppingCulture.presets.map((mode) => (
                   <button
-                    key={mode.pct}
+                    key={mode.id}
                     type="button"
-                    onClick={() => setTargetDiscount(mode.pct)}
-                    className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      targetDiscount === mode.pct
+                    onClick={() => setSelectedPresetId(mode.id)}
+                    className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeShoppingPreset.id === mode.id
                         ? 'bg-white dark:bg-[#18181B] text-[#18181B] dark:text-white font-semibold shadow-2xs'
                         : 'text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white'
                     }`}
@@ -1027,7 +1119,7 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                     htmlFor="input-quoted"
                     className="block text-xs font-medium text-[#63636B] dark:text-[#A1A1AA] mb-2"
                   >
-                    Precio inicial que te piden
+                    {shoppingCulture.inputLabel}
                   </label>
                   <div className="flex items-baseline gap-1.5 border-b-2 border-[#E7E7EC] dark:border-[#2E2E37] focus-within:border-[#E5484D] pb-2 transition-colors">
                     <input
@@ -1054,10 +1146,10 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                 <div className="mt-3 flex items-center justify-between text-xs text-[#63636B] dark:text-[#A1A1AA]">
                   <span className="tabular-nums">
                     {parsedQuote > 0
-                      ? `Pide ≈ ${formatForeign(parsedQuote / homeToLocalRate, currSymbol)}`
+                      ? `Base ≈ ${formatForeign(parsedQuote / homeToLocalRate, currSymbol)}`
                       : useThousands
                       ? 'Introduce la cifra en miles'
-                      : `Introduce el precio en ${localCurrency.code}`}
+                      : `Introduce el importe en ${localCurrency.code}`}
                   </span>
                   {parsedQuote > 0 && (
                     <button
@@ -1075,18 +1167,18 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                 <div className="p-5 flex flex-col justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
-                      Primera contraoferta (-{targetDiscount}%)
+                      {shoppingCalc.primaryLabel}
                     </div>
                     <div className="my-2">
                       <div className="text-2xl sm:text-3xl font-bold tabular-nums text-[#E5484D] dark:text-[#F06469] tracking-tight">
                         {parsedQuote > 0
-                          ? formatLocalCurrency(initialCounterOffer, selectedCountry, { compact: useThousands })
+                          ? formatLocalCurrency(shoppingCalc.primaryAmount, selectedCountry, { compact: useThousands })
                           : `-- ${localCurrency.symbol}`}
                       </div>
                       <div className="text-xs tabular-nums text-[#63636B] dark:text-[#A1A1AA] mt-1">
                         {parsedQuote > 0
-                          ? `≈ ${formatForeign(initialCounterOffer / homeToLocalRate, currSymbol)}`
-                          : 'Tu punto de partida'}
+                          ? `≈ ${formatForeign(shoppingCalc.primaryAmount / homeToLocalRate, currSymbol)}`
+                          : 'Importe calculado'}
                       </div>
                     </div>
                   </div>
@@ -1098,21 +1190,21 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                           onClick={() =>
                             onOpenBigScreen({
                               kind: 'price',
-                              kicker: `Mi oferta en ${localCurrency.nameEs}`,
-                              primaryText: formatLocalCurrency(initialCounterOffer, selectedCountry),
-                              secondaryText: `≈ ${formatForeign(initialCounterOffer / homeToLocalRate, currSymbol)}`,
+                              kicker: shoppingCalc.bigScreenKicker,
+                              primaryText: formatLocalCurrency(shoppingCalc.primaryAmount, selectedCountry),
+                              secondaryText: `≈ ${formatForeign(shoppingCalc.primaryAmount / homeToLocalRate, currSymbol)}`,
                             })
                           }
                           className="min-h-[36px] px-3 py-1 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Maximize2 className="w-3.5 h-3.5" />
-                          <span>Enseñar oferta</span>
+                          <span>{shoppingCalc.primaryActionLabel}</span>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => {
-                          setExactLocalAmount(initialCounterOffer);
+                          setExactLocalAmount(shoppingCalc.primaryAmount);
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] hover:text-[#E5484D] hover:underline text-left cursor-pointer"
@@ -1122,7 +1214,7 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                     </div>
                   ) : (
                     <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
-                      Empieza ofreciendo este importe con calma.
+                      {shoppingCalc.primaryHint}
                     </p>
                   )}
                 </div>
@@ -1130,35 +1222,39 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
                 <div className="p-5 flex flex-col justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5]">
-                      Precio justo de cierre
+                      {shoppingCalc.secondaryLabel}
                     </div>
                     <div className="my-2">
                       <div className="text-2xl sm:text-3xl font-bold tabular-nums text-[#18181B] dark:text-[#F4F4F5] tracking-tight">
                         {parsedQuote > 0
-                          ? formatLocalCurrency(fairDealMax, selectedCountry, { compact: useThousands })
+                          ? formatLocalCurrency(shoppingCalc.secondaryAmount, selectedCountry, { compact: useThousands })
                           : `-- ${localCurrency.symbol}`}
                       </div>
                       <div className="text-xs tabular-nums text-[#63636B] dark:text-[#A1A1AA] mt-1">
                         {parsedQuote > 0
-                          ? `≈ ${formatForeign(fairDealMax / homeToLocalRate, currSymbol)}`
-                          : 'Acuerdo razonable'}
+                          ? `≈ ${formatForeign(shoppingCalc.secondaryAmount / homeToLocalRate, currSymbol)}`
+                          : 'Referencia'}
                       </div>
                     </div>
                   </div>
-                  {parsedQuote > 0 ? (
+                  {shoppingCalc.belowTaxFreeThreshold && shoppingCulture.taxFreeMinLabel ? (
+                    <p className="text-xs font-medium text-amber-700 dark:text-amber-400 leading-relaxed">
+                      En {selectedCountry.nameEs}, el Tax-Free suele aplicar a partir de {shoppingCulture.taxFreeMinLabel}.
+                    </p>
+                  ) : parsedQuote > 0 && shoppingCalc.secondaryActionLabel ? (
                     <button
                       type="button"
                       onClick={() => {
-                        setExactLocalAmount(fairDealMax);
+                        setExactLocalAmount(shoppingCalc.secondaryAmount);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                       className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] hover:text-[#E5484D] hover:underline text-left cursor-pointer"
                     >
-                      Cargar cierre arriba
+                      {shoppingCalc.secondaryActionLabel}
                     </button>
                   ) : (
                     <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] leading-relaxed">
-                      Punto intermedio habitual para cerrar la compra.
+                      {shoppingCalc.secondaryHint}
                     </p>
                   )}
                 </div>

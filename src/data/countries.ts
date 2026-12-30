@@ -1589,7 +1589,11 @@ export const CURATED_COUNTRIES: CountryProfile[] = [
       { id: 'ar-bariloche', name: 'Bariloche', localName: 'San Carlos de Bariloche', lat: -41.1335, lng: -71.3103, regionLabel: 'Patagonia', description: 'Lagos andinos turquesas, bosques de arrayanes y chocolates artesanales.', sampleLandmarks: ['Circuito Chico', 'Cerro Campanario', 'Lago Nahuel Huapi'] },
     ],
     starterPhrases: [
-      { id: 'ar-1', category: 'comida', spanish: 'La cuenta, por favor', vietnamese: '¿Me traés la cuenta, por favor?', phonetic: 'Español argentino', priority: true },
+      { id: 'ar-1', category: 'comida', spanish: 'La cuenta, por favor', vietnamese: '¿Me traés la cuenta, por favor?', phonetic: 'Voseo argentino', toneTip: 'La propina habitual en restaurantes es del 10% en efectivo.', priority: true },
+      { id: 'ar-2', category: 'comida', spanish: 'Punto de la carne (poco hecho / al punto)', vietnamese: 'Jugoso / A punto / Cocido', phonetic: 'Jugoso = poco hecho', toneTip: 'En parrillas argentinas «jugoso» equivale a poco hecho y «a punto» a término medio.', priority: true },
+      { id: 'ar-3', category: 'cortesia', spanish: '¡Muchas gracias! / De nada', vietnamese: '¡Mil gracias! / ¡Bárbaro!', phonetic: 'Bárbaro = genial', toneTip: 'Expresiones cotidianas muy cálidas en Buenos Aires y todo el país.', priority: true },
+      { id: 'ar-4', category: 'transporte', spanish: '¿Dónde cargo la tarjeta SUBE?', vietnamese: '¿Dónde puedo cargar la SUBE?', phonetic: 'Tarjeta de transporte', toneTip: 'La tarjeta SUBE sirve para subte (metro) y colectivos (autobuses); se recarga en kioscos.', priority: true },
+      { id: 'ar-5', category: 'compras', spanish: '¿Hacen descuento en efectivo?', vietnamese: '¿Tiene descuento pagando en efectivo?', phonetic: 'Pago en efectivo', toneTip: 'Muchos comercios pequeños ofrecen un 10%–15% menos al pagar en efectivo.', priority: true },
     ],
     starterDishes: [
       { id: 'ar-d1', nameVi: 'Asado y Bife de Chorizo', nameEs: 'Corte argentino a las brasas con chimichurri', phonetic: 'Bi-fe de cho-ri-so', region: 'Nacional', category: 'Plato Principal', description: 'Carne a la parrilla servida al punto deseado con ensalada criolla y Malbec.', ingredients: ['Ternera', 'Chimichurri', 'Sal parrillera'], howToOrderTip: 'Pide «jugoso» (poco hecho) o «a punto» según tu gusto.', dietaryNotes: 'Sin gluten.' },
@@ -1665,7 +1669,11 @@ export const CURATED_COUNTRIES: CountryProfile[] = [
       { id: 'pe-lima', name: 'Lima', localName: 'Lima', lat: -12.0464, lng: -77.0428, regionLabel: 'Costa', description: 'Capital gastronómica de América sobre los acantilados de Miraflores y Barranco.', sampleLandmarks: ['Malecón de Miraflores', 'Puente de los Suspiros (Barranco)', 'Centro Histórico de Lima'] },
     ],
     starterPhrases: [
-      { id: 'pe-1', category: 'comida', spanish: '¿Tiene mate de coca para la altura?', vietnamese: '¿Tiene mate de coca o muña?', phonetic: 'Ideal en Cusco para aclimatarse', priority: true },
+      { id: 'pe-1', category: 'comida', spanish: '¿Tiene mate de coca para la altura?', vietnamese: '¿Tiene mate de coca o muña?', phonetic: 'Ideal en Cusco para aclimatarse', toneTip: 'Tómalo el primer día en Cusco o Puno para aliviar el soroche (mal de altura).', priority: true },
+      { id: 'pe-2', category: 'comida', spanish: 'Sin picante, por favor', vietnamese: 'Sin ají, por favor', phonetic: 'Ají = picante / chile', toneTip: 'En Perú al picante se le llama «ají»; el rocoto y el ají limo pueden picar bastante.', priority: true },
+      { id: 'pe-3', category: 'comida', spanish: 'La cuenta, por favor', vietnamese: 'Joven, la cuenta por favor', phonetic: '«Joven» o «Señorita» al camarero', toneTip: 'Llamar «joven» al camarero es una fórmula educada y muy habitual en Perú.', priority: true },
+      { id: 'pe-4', category: 'compras', spanish: '¿Cuánto cuesta esto?', vietnamese: '¿Cuánto está esto? ¿Me hace una rebajita?', phonetic: 'Mercados artesanales', toneTip: 'En mercados de artesanía puedes pedir una pequeña rebaja con una sonrisa.', priority: true },
+      { id: 'pe-5', category: 'cortesia', spanish: 'Gracias (en quechua de Cusco)', vietnamese: 'Sulpayki / Añay', phonetic: 'Sul-pai-ki (Gracias en quechua)', toneTip: 'Un gesto muy apreciado en el Valle Sagrado y comunidades andinas.', priority: true },
     ],
     starterDishes: [
       { id: 'pe-d1', nameVi: 'Ceviche Clásico', nameEs: 'Pescado fresco curado en lima y ají limo', phonetic: 'Se-vi-che', region: 'Norte', category: 'Plato Principal', description: 'Pesca del día marinada al instante en leche de tigre con camote y choclo.', ingredients: ['Pescado blanco', 'Lima', 'Ají limo', 'Cebolla roja', 'Camote'], howToOrderTip: 'Tradicionalmente se come al mediodía cuando el pescado está más fresco.', dietaryNotes: 'Sin gluten; contiene pescado.' },
@@ -1742,7 +1750,14 @@ export const CURATED_COUNTRIES: CountryProfile[] = [
       { id: 'es-granada', name: 'Granada', localName: 'Granada', lat: 37.1773, lng: -3.5986, regionLabel: 'Andalucía', description: 'La Alhambra nazarí, el Albaicín y tapas gratuitas con cada bebida.', sampleLandmarks: ['La Alhambra y Generalife', 'Mirador de San Nicolás (Albaicín)'] },
     ],
     starterPhrases: [
-      { id: 'es-1', category: 'comida', spanish: 'La cuenta, por favor', vietnamese: '¿Nos trae la cuenta, por favor?', phonetic: 'Español', priority: true },
+      { id: 'es-1', category: 'comida', spanish: 'La cuenta, por favor', vietnamese: '¿Nos trae la cuenta, por favor?', phonetic: 'En bares y restaurantes', toneTip: 'En España no es obligatorio dejar propina; si el servicio fue muy bueno se suele redondear o dejar un 5%.', priority: true },
+      { id: 'es-2', category: 'comida', spanish: 'Pedir cerveza y tapas', vietnamese: 'Una caña y una ración para compartir, por favor', phonetic: 'Caña = cerveza de barril pequeña', toneTip: 'En ciudades como Granada, León o Lugo la tapa suele venir gratis con la bebida.', priority: true },
+      { id: 'es-3', category: 'comida', spanish: 'Pedir agua del grifo gratuita', vietnamese: '¿Nos puede poner una jarra de agua del grifo?', phonetic: 'Derecho gratuito por ley', toneTip: 'Por ley en España todos los bares y restaurantes deben ofrecer agua del grifo gratis si la pides.', priority: true },
+      { id: 'es-4', category: 'cortesia', spanish: 'Buenos días / Gracias (Catalán · Barcelona)', vietnamese: 'Bon dia! / Moltes gràcies', phonetic: 'Bon di-a / Mol-tes grà-si-es', toneTip: 'Muy apreciado al saludar en Barcelona, Cataluña, Baleares y Comunidad Valenciana.', priority: true },
+      { id: 'es-5', category: 'cortesia', spanish: 'Buenos días / Gracias (Euskera · País Vasco)', vietnamese: 'Egun on! / Eskerrik asko', phonetic: 'E-gun on / Es-ke-rrik as-ko', toneTip: 'Saludo habitual en Bilbao, San Sebastián y Navarra.', priority: true },
+      { id: 'es-6', category: 'cortesia', spanish: 'Buenos días / Gracias (Gallego · Galicia)', vietnamese: 'Bo día! / Moitas grazas', phonetic: 'Bo di-a / Moi-tas gra-zas', toneTip: 'Ideal en Santiago de Compostela, A Coruña y Rías Baixas.', priority: true },
+      { id: 'es-7', category: 'compras', spanish: 'Pagar con tarjeta / Tax-Free', vietnamese: '¿Puedo pagar con tarjeta? / ¿Tienen formulario DIVA (Tax-Free)?', phonetic: 'Tarjeta aceptada casi siempre', toneTip: 'El pago contactless funciona en prácticamente todos los comercios y autobuses urbanos.', priority: true },
+      { id: 'es-8', category: 'transporte', spanish: 'Pedir parada o dirección en taxi', vietnamese: 'Por favor, lléveme a esta dirección', phonetic: 'Taxis oficiales con taxímetro', toneTip: 'Los taxis oficiales llevan luz verde arriba cuando están libres y tarifas reguladas.', priority: true },
     ],
     starterDishes: [
       { id: 'es-d1', nameVi: 'Tortilla de Patatas', nameEs: 'Tortilla española jugosa', phonetic: 'Tor-ti-lla', region: 'Nacional', category: 'Plato Principal', description: 'Patata confitada en aceite de oliva virgen extra y huevo cuajado al punto.', ingredients: ['Patata', 'Huevo', 'Aceite de oliva', 'Cebolla opcional'], howToOrderTip: 'Pide un pincho recién hecho a media mañana en una taberna clásica.', dietaryNotes: 'Sin gluten; contiene huevo.' },
