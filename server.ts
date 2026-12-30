@@ -3403,6 +3403,172 @@ app.post('/api/restaurants/scan-menu-photo', async (req, res) => {
   }
 });
 
+// Quick camera translator + price detector for signs, menus, tickets, and labels
+app.post('/api/vision/translate-photo', async (req, res) => {
+  const {
+    imageBase64,
+    countryName = 'el destino',
+    localLanguageName = 'el idioma local',
+    currencyCode = 'EUR',
+  } = req.body || {};
+
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      success: false,
+      error: 'El servicio de visión no está configurado en este momento.',
+    });
+  }
+
+  if (!imageBase64 || typeof imageBase64 !== 'string') {
+    return res.status(400).json({
+      success: false,
+      error: 'No se recibió ninguna imagen para analizar.',
+    });
+  }
+
+  let mimeType = 'image/jpeg';
+  let base64Data = imageBase64.trim();
+  const dataUrlMatch = base64Data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (dataUrlMatch) {
+    mimeType = dataUrlMatch[1];
+    base64Data = dataUrlMatch[2];
+  }
+
+  if (!base64Data || base64Data.length < 32) {
+    return res.status(400).json({
+      success: false,
+      error: 'La imagen está vacía o dañada.',
+    });
+  }
+
+  const cleanCurrency = String(currencyCode || 'EUR').trim().toUpperCase().slice(0, 8);
+  const isVnd = cleanCurrency === 'VND';
+
+  try {
+    const ai = getAI();
+    const prompt = `Eres un asistente visual de viaje experto en leer carteles, cartas de restaurantes, billetes, horarios y etiquetas de precio en ${countryName} (${localLanguageName}).
+Analiza esta foto y devuelve JSON estricto en español:
+1. detectedLanguage: idioma detectado en la foto (en español, ej. "Japonés", "Vietnamita", "Inglés").
+2. summaryEs: resumen práctico en 1 frase corta en español explicando qué es la foto.
+3. items: lista (máximo 14 elementos relevantes) con:
+   - original: texto original legible.
+   - translationEs: traducción natural al español.
+   - phonetic: pronunciación sencilla en caracteres latinos si el texto no está en alfabeto latino (si ya está en alfabeto latino, cadena vacía "").
+   - priceLocal: número exacto si esa línea tiene un precio en ${cleanCurrency} (si no hay precio, 0).${isVnd ? ' En Vietnam, "50k" o "50" en una carta significa 50000.' : ''}
+   - currencyCode: "${cleanCurrency}" si hay precio, si no "".
+   - note: aclaración útil breve si aplica (ej. "por persona", "solo efectivo", "picante"), o "".
+4. warnings: lista breve (0 a 3 avisos) solo si la foto indica algo clave para un viajero (ej. "Solo efectivo", "Impuestos no incluidos", "Horario cerrado", "Alérgenos visibles").
+No inventes texto ni precios que no aparezcan claramente en la imagen.`;
+
+    const generatePromise = ai.interactions.create({
+      model: 'gemini-helium',
+      input: [
+        {
+          type: 'image',
+          mime_type: mimeType,
+          data: base64Data,
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+      store: false,
+      generation_config: {
+        thinking_level: 'low',
+      },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            detectedLanguage: { type: 'string' },
+            summaryEs: { type: 'string' },
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  original: { type: 'string' },
+                  translationEs: { type: 'string' },
+                  phonetic: { type: 'string' },
+                  priceLocal: { type: 'number' },
+                  currencyCode: { type: 'string' },
+                  note: { type: 'string' },
+                },
+                required: ['original', 'translationEs'],
+              },
+            },
+            warnings: {
+              type: 'array',
+              items: { type: 'string' },
+            },
+          },
+          required: ['detectedLanguage', 'summaryEs', 'items'],
+        },
+      },
+    });
+
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Vision translation timeout')), 22000)
+    );
+
+    const interaction: any = await Promise.race([generatePromise, timeoutPromise]);
+    const rawText = interaction?.output_text || extractInteractionText(interaction);
+    const parsed = rawText ? parseJsonSafely(rawText) : null;
+
+    if (!parsed || typeof parsed !== 'object') {
+      return res.status(422).json({
+        success: false,
+        error: 'No pudimos leer texto claro en esta imagen. Prueba acercándote un poco más.',
+      });
+    }
+
+    const items = Array.isArray(parsed.items)
+      ? parsed.items
+          .filter((it: any) => it && (typeof it.translationEs === 'string' || typeof it.original === 'string'))
+          .slice(0, 14)
+          .map((it: any) => ({
+            original: String(it.original || '').trim(),
+            translationEs: String(it.translationEs || it.original || '').trim(),
+            phonetic: typeof it.phonetic === 'string' ? it.phonetic.trim() : '',
+            priceLocal:
+              typeof it.priceLocal === 'number' && Number.isFinite(it.priceLocal) && it.priceLocal > 0
+                ? it.priceLocal
+                : null,
+            currencyCode:
+              typeof it.currencyCode === 'string' && it.currencyCode.trim()
+                ? it.currencyCode.trim().toUpperCase()
+                : cleanCurrency,
+            note: typeof it.note === 'string' ? it.note.trim() : '',
+          }))
+      : [];
+
+    const warnings = Array.isArray(parsed.warnings)
+      ? parsed.warnings
+          .filter((w: unknown): w is string => typeof w === 'string' && w.trim().length > 0)
+          .slice(0, 3)
+      : [];
+
+    return res.json({
+      success: true,
+      data: {
+        detectedLanguage: String(parsed.detectedLanguage || localLanguageName).trim(),
+        summaryEs: String(parsed.summaryEs || 'Texto analizado en la imagen.').trim(),
+        items,
+        warnings,
+      },
+    });
+  } catch (err: any) {
+    console.error('Vision translate photo error:', err?.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Error al analizar la foto. Comprueba tu conexión e inténtalo de nuevo.',
+    });
+  }
+});
+
 // SSRF-safe public URL check before fetching a restaurant's official website
 function isSafePublicHttpUrl(rawUrl: string): URL | null {
   try {

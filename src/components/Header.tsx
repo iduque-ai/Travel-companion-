@@ -15,8 +15,11 @@ import {
   Monitor,
   Building2,
   Maximize2,
+  Cloud,
+  Plane,
 } from 'lucide-react';
 import { ThemeMode } from '../hooks/useTheme';
+import { useAuth } from '../context/AuthContext';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BigScreenPayload } from './BigScreenCardModal';
 import { CountryProfile } from '../data/countries';
@@ -67,6 +70,8 @@ interface HeaderProps {
   onToggleDarkMode: () => void;
   onOpenHotelModal?: () => void;
   onOpenBigScreen?: (payload: BigScreenPayload) => void;
+  onOpenCloudModal?: (section?: 'backup' | 'shared') => void;
+  onOpenOfflinePackModal?: () => void;
 }
 
 const NAV_ITEMS: {
@@ -92,6 +97,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenPermissionsModal,
   onOpenEmergencyModal,
   onOpenVoiceSettings,
+  destinationTime,
+  spainTime,
   selectedCurrency,
   onSelectCurrency,
   selectedCountry,
@@ -102,7 +109,10 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleDarkMode,
   onOpenHotelModal,
   onOpenBigScreen,
+  onOpenCloudModal,
+  onOpenOfflinePackModal,
 }) => {
+  const { user } = useAuth();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isCustomRateModalOpen, setIsCustomRateModalOpen] = useState(false);
   const [savedHotel, setSavedHotel] = useState<HotelCardData | null>(() =>
@@ -171,38 +181,68 @@ export const Header: React.FC<HeaderProps> = ({
     return `${rate.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${localCurrency.symbol}`;
   };
 
-  const activeNavLabel =
-    NAV_ITEMS.find(
-      (item) =>
-        item.id === activeTab ||
-        (item.id === 'trip' && (activeTab === 'itinerary' || activeTab === 'maps'))
-    )?.shortLabel || selectedCountry.nameEs;
+  const isSameAsSpain =
+    selectedCountry.code === 'ES' ||
+    (Boolean(destinationTime) && destinationTime === spainTime);
 
   return (
     <>
       <header className="bg-[#FAFAFA]/92 dark:bg-[#111113]/92 text-[#18181B] dark:text-[#F4F4F5] border-b border-[#ECECF0] dark:border-[#26262E] sticky top-0 z-40 backdrop-blur-md transition-colors">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8">
           {/* Desktop 3-Zone Top Bar */}
-          <div className="hidden md:flex items-center justify-between gap-6 h-16">
-            {/* Zone 1: Destination Country Switcher */}
-            <button
-              id="btn-open-country-selector"
-              type="button"
-              onClick={onOpenCountryModal}
-              aria-label={`País actual: ${selectedCountry.nameEs}. Pulsar para cambiar país`}
-              className="group min-h-[40px] pl-3 pr-3.5 py-1.5 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] border border-[#E7E7EC] dark:border-[#2B2B33] transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap shrink-0 shadow-[0_1px_3px_rgba(24,24,27,0.05)]"
-            >
-              <span className="text-lg leading-none select-none" aria-hidden="true">
-                {selectedCountry.flag}
-              </span>
-              <span className="font-display font-bold text-[15px] tracking-[-0.015em] text-[#18181B] dark:text-[#F4F4F5] leading-none">
-                {selectedCountry.nameEs}
-              </span>
-              <ChevronDown className="w-4 h-4 text-[#63636B] dark:text-[#A1A1AA] group-hover:text-[#18181B] dark:group-hover:text-white shrink-0" />
-            </button>
+          <div className="hidden md:flex items-center justify-between gap-4 h-16">
+            {/* Zone 1: Destination Country Switcher + Live Dual-Flag Clocks */}
+            <div className="flex items-center gap-3 min-w-0 shrink-0">
+              <button
+                id="btn-open-country-selector"
+                type="button"
+                onClick={onOpenCountryModal}
+                aria-label={`País actual: ${selectedCountry.nameEs}. Pulsar para cambiar país`}
+                className="group min-h-[40px] pl-3 pr-3.5 py-1.5 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] border border-[#E7E7EC] dark:border-[#2B2B33] transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap shrink-0 shadow-[0_1px_3px_rgba(24,24,27,0.05)]"
+              >
+                <span className="text-lg leading-none select-none" aria-hidden="true">
+                  {selectedCountry.flag}
+                </span>
+                <span className="font-display font-bold text-[15px] tracking-[-0.015em] text-[#18181B] dark:text-[#F4F4F5] leading-none">
+                  {selectedCountry.nameEs}
+                </span>
+                <ChevronDown className="w-4 h-4 text-[#63636B] dark:text-[#A1A1AA] group-hover:text-[#18181B] dark:group-hover:text-white shrink-0" />
+              </button>
+
+              {destinationTime && (
+                <div
+                  className="hidden lg:inline-flex items-center gap-2 text-xs tabular-nums text-[#63636B] dark:text-[#A1A1AA] whitespace-nowrap select-none"
+                  aria-label={
+                    isSameAsSpain
+                      ? `Hora en ${selectedCountry.nameEs}: ${destinationTime}`
+                      : `Hora en ${selectedCountry.nameEs}: ${destinationTime}. Hora en España: ${spainTime || ''}`
+                  }
+                >
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+                    <span className="text-sm leading-none" aria-hidden="true">
+                      {selectedCountry.flag}
+                    </span>
+                    <span>{destinationTime}</span>
+                  </span>
+                  {!isSameAsSpain && spainTime && (
+                    <>
+                      <span className="text-[#D4D4DC] dark:text-[#3A3A44]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-medium text-[#63636B] dark:text-[#A1A1AA]">
+                        <span className="text-sm leading-none" aria-hidden="true">
+                          🇪🇸
+                        </span>
+                        <span>{spainTime}</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Zone 2: 5 Clean Single-Line Nav Links */}
-            <nav className="flex items-center h-full gap-1.5" aria-label="Secciones principales">
+            <nav className="flex items-center h-full gap-1" aria-label="Secciones principales">
               {NAV_ITEMS.map((item) => {
                 const isActive =
                   activeTab === item.id ||
@@ -213,7 +253,7 @@ export const Header: React.FC<HeaderProps> = ({
                     id={`tab-${item.id}`}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className={`relative h-full px-3.5 text-sm transition-colors cursor-pointer flex items-center whitespace-nowrap shrink-0 ${
+                    className={`relative h-full px-3 text-sm transition-colors cursor-pointer flex items-center whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'font-semibold text-[#18181B] dark:text-[#F4F4F5]'
                         : 'font-medium text-[#63636B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
@@ -222,7 +262,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <span>{item.shortLabel}</span>
                     {isActive && (
                       <span
-                        className="absolute inset-x-3 bottom-0 h-[2.5px] rounded-t-full bg-[#E5484D] dark:bg-[#F06469]"
+                        className="absolute inset-x-2.5 bottom-0 h-[2.5px] rounded-t-full bg-[#E5484D] dark:bg-[#F06469]"
                         aria-hidden="true"
                       />
                     )}
@@ -231,15 +271,40 @@ export const Header: React.FC<HeaderProps> = ({
               })}
             </nav>
 
-            {/* Zone 3: Quick Night Mode + PWA Install + Settings */}
+            {/* Zone 3: SOS + Night Mode + PWA Install + Settings */}
             <div className="flex items-center gap-2 shrink-0">
               <PWAInstallButton variant="compact" />
+              {onOpenEmergencyModal && (
+                <button
+                  id="btn-open-emergency-desktop"
+                  type="button"
+                  onClick={onOpenEmergencyModal}
+                  aria-label={`Abrir emergencias SOS en ${selectedCountry.nameEs}`}
+                  title={`Teléfonos de emergencia en ${selectedCountry.nameEs}`}
+                  className="min-h-[38px] px-3 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#FFE4E6] dark:hover:bg-[#361B20] text-[#E5484D] dark:text-[#F06469] border border-[#FECDD3] dark:border-[#542228] transition-colors cursor-pointer inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>SOS</span>
+                </button>
+              )}
+              {onOpenCloudModal && (
+                <button
+                  id="btn-open-cloud-desktop"
+                  type="button"
+                  onClick={() => onOpenCloudModal('backup')}
+                  aria-label="Nube y viajes compartidos"
+                  title={user ? `Conectado como ${user.displayName || user.email}` : 'Nube y viajes compartidos'}
+                  className="min-h-[38px] min-w-[38px] rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#2B2B33] transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
+                >
+                  <Cloud className={`w-4 h-4 ${user ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#63636B] dark:text-[#A1A1AA]'}`} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleDarkMode}
                 aria-label={isDark ? 'Cambiar a modo día' : 'Activar modo noche'}
                 title={isDark ? 'Cambiar a modo día' : 'Activar modo noche'}
-                className="min-h-[40px] min-w-[40px] rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#FBBF24] border border-[#E7E7EC] dark:border-[#2B2B33] transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
+                className="min-h-[38px] min-w-[38px] rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#FBBF24] border border-[#E7E7EC] dark:border-[#2B2B33] transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
               >
                 {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-[#63636B]" />}
               </button>
@@ -247,8 +312,8 @@ export const Header: React.FC<HeaderProps> = ({
                 id="btn-open-desktop-drawer"
                 type="button"
                 onClick={() => setIsDrawerOpen(true)}
-                aria-label="Abrir ajustes y emergencias"
-                className="min-h-[40px] px-4 py-2 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#2B2B33] shadow-[0_1px_2px_rgba(24,24,27,0.04)] transition-colors cursor-pointer inline-flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap shrink-0"
+                aria-label="Abrir ajustes"
+                className="min-h-[38px] px-3.5 py-2 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border border-[#E7E7EC] dark:border-[#2B2B33] shadow-[0_1px_2px_rgba(24,24,27,0.04)] transition-colors cursor-pointer inline-flex items-center gap-1.5 text-[13px] font-semibold whitespace-nowrap shrink-0"
               >
                 <Settings className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA]" />
                 <span>Ajustes</span>
@@ -257,45 +322,88 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Mobile Compact Top App Bar (52px) */}
-          <div className="md:hidden h-[52px] flex items-center justify-between gap-2">
+          <div className="md:hidden h-[52px] flex items-center justify-between gap-1.5">
+            {/* Left: Destination Picker */}
             <button
               id="btn-open-country-selector-mobile"
               type="button"
               onClick={onOpenCountryModal}
               aria-label={`Cambiar país (${selectedCountry.nameEs})`}
-              className="min-h-[40px] max-w-[54vw] pl-1 pr-2 py-1 rounded-xl hover:bg-[#F3F3F5] dark:hover:bg-[#232329] transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="min-h-[40px] min-w-0 max-w-[36vw] pl-0.5 pr-1 py-1 rounded-xl hover:bg-[#F3F3F5] dark:hover:bg-[#232329] transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
             >
-              <span className="text-lg leading-none shrink-0" aria-hidden="true">
+              <span className="text-[17px] leading-none shrink-0" aria-hidden="true">
                 {selectedCountry.flag}
               </span>
-              <span className="font-display font-bold text-[16px] tracking-[-0.02em] text-[#18181B] dark:text-[#F4F4F5] truncate">
+              <span className="font-display font-bold text-[15px] tracking-[-0.02em] text-[#18181B] dark:text-[#F4F4F5] truncate">
                 {selectedCountry.nameEs}
               </span>
-              <ChevronDown className="w-4 h-4 text-[#63636B] dark:text-[#A1A1AA] shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA] shrink-0" />
             </button>
 
-            <span className="text-[13px] font-semibold text-[#63636B] dark:text-[#A1A1AA] truncate">
-              {activeNavLabel}
-            </span>
+            {/* Center: Live Dual-Flag Clocks */}
+            {destinationTime && (
+              <div
+                className="inline-flex items-center gap-1.5 text-[11.5px] tabular-nums whitespace-nowrap shrink-0 select-none"
+                aria-label={
+                  isSameAsSpain
+                    ? `Hora en ${selectedCountry.nameEs}: ${destinationTime}`
+                    : `Hora en ${selectedCountry.nameEs}: ${destinationTime}. Hora en España: ${spainTime || ''}`
+                }
+              >
+                <span className="inline-flex items-center gap-0.5 font-semibold text-[#18181B] dark:text-[#F4F4F5]">
+                  <span className="text-[13px] leading-none" aria-hidden="true">
+                    {selectedCountry.flag}
+                  </span>
+                  <span>{destinationTime}</span>
+                </span>
+                {!isSameAsSpain && spainTime && (
+                  <>
+                    <span className="text-[#D4D4DC] dark:text-[#3A3A44]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-[#63636B] dark:text-[#A1A1AA]">
+                      <span className="text-[13px] leading-none" aria-hidden="true">
+                        🇪🇸
+                      </span>
+                      <span>{spainTime}</span>
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
 
-            <div className="flex items-center shrink-0 -mr-1.5">
+            {/* Right: SOS + Night Mode + Settings */}
+            <div className="flex items-center gap-0.5 shrink-0 -mr-1">
+              {onOpenEmergencyModal && (
+                <button
+                  id="btn-open-emergency-mobile"
+                  type="button"
+                  onClick={onOpenEmergencyModal}
+                  className="h-8 px-2 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#FFE4E6] border border-[#FECDD3] dark:border-[#542228] text-[#E5484D] dark:text-[#F06469] text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 active:scale-95 mr-0.5"
+                  aria-label={`Abrir emergencias SOS en ${selectedCountry.nameEs}`}
+                  title="Emergencias SOS"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>SOS</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleDarkMode}
-                className="min-h-[44px] min-w-[40px] flex items-center justify-center text-[#63636B] dark:text-[#FBBF24] hover:text-[#18181B] transition-colors cursor-pointer shrink-0"
+                className="min-h-[40px] w-8 flex items-center justify-center text-[#63636B] dark:text-[#FBBF24] hover:text-[#18181B] transition-colors cursor-pointer shrink-0"
                 aria-label={isDark ? 'Cambiar a modo día' : 'Activar modo noche'}
                 title={isDark ? 'Cambiar a modo día' : 'Activar modo noche'}
               >
-                {isDark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+                {isDark ? <Sun className="w-[17px] h-[17px]" /> : <Moon className="w-[17px] h-[17px]" />}
               </button>
               <button
                 id="btn-open-mobile-drawer"
                 type="button"
                 onClick={() => setIsDrawerOpen(true)}
-                className="min-h-[44px] min-w-[40px] flex items-center justify-center text-[#18181B] dark:text-[#F4F4F5] hover:text-[#E5484D] transition-colors cursor-pointer shrink-0"
-                aria-label="Abrir ajustes y emergencias"
+                className="min-h-[40px] w-8 flex items-center justify-center text-[#18181B] dark:text-[#F4F4F5] hover:text-[#E5484D] transition-colors cursor-pointer shrink-0"
+                aria-label="Abrir ajustes"
               >
-                <Settings className="w-[19px] h-[19px]" />
+                <Settings className="w-[18px] h-[18px]" />
               </button>
             </div>
           </div>
@@ -385,6 +493,65 @@ export const Header: React.FC<HeaderProps> = ({
                     })}
                   </div>
                 </div>
+
+                {/* Cloud Sync & Shared Trips + Offline Readiness Pack */}
+                {(onOpenCloudModal || onOpenOfflinePackModal) && (
+                  <div className="p-4 space-y-2.5">
+                    {onOpenCloudModal && (
+                      <button
+                        id="btn-open-cloud-drawer"
+                        type="button"
+                        onClick={() => {
+                          setIsDrawerOpen(false);
+                          onOpenCloudModal('backup');
+                        }}
+                        className="w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl bg-[#FAFAFA] dark:bg-[#232329] hover:bg-[#F3F3F5] dark:hover:bg-[#2B2B33] border border-[#E7E7EC] dark:border-[#2E2E37] transition-colors cursor-pointer flex items-center justify-between gap-3 text-left"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-9 h-9 rounded-full bg-[#FFF1F2] dark:bg-[#2F1A1D] text-[#E5484D] dark:text-[#F06469] flex items-center justify-center shrink-0">
+                            <Cloud className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#18181B] dark:text-[#F4F4F5] truncate">
+                              {user ? user.displayName || 'Cuenta sincronizada' : 'Nube y viajes en grupo'}
+                            </div>
+                            <div className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] truncate">
+                              {user ? 'Copia personal y gastos compartidos' : 'Inicia sesión con Google para respaldar'}
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#63636B] dark:text-[#A1A1AA] shrink-0" />
+                      </button>
+                    )}
+
+                    {onOpenOfflinePackModal && (
+                      <button
+                        id="btn-open-offline-pack-drawer"
+                        type="button"
+                        onClick={() => {
+                          setIsDrawerOpen(false);
+                          onOpenOfflinePackModal();
+                        }}
+                        className="w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl bg-[#FAFAFA] dark:bg-[#232329] hover:bg-[#F3F3F5] dark:hover:bg-[#2B2B33] border border-[#E7E7EC] dark:border-[#2E2E37] transition-colors cursor-pointer flex items-center justify-between gap-3 text-left"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#2A2A32] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center shrink-0">
+                            <Plane className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#18181B] dark:text-[#F4F4F5] truncate">
+                              Preparar para modo avión
+                            </div>
+                            <div className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] truncate">
+                              Tasas, hotel, frases y guía de {selectedCountry.nameEs}
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#63636B] dark:text-[#A1A1AA] shrink-0" />
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Emergency 24h Shortcut */}
                 {onOpenEmergencyModal && (

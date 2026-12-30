@@ -421,6 +421,9 @@ export function saveAllergyCards(cards: AllergyCardData[], countryCode?: string)
   try {
     localStorage.setItem(getAllergyCardsStorageKey(countryCode), JSON.stringify(cards));
     syncUniversalProfiles(cards);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('travel-allergy-profile-changed'));
+    }
   } catch (e) {
     console.error('Failed saving allergy cards to localStorage:', e);
   }

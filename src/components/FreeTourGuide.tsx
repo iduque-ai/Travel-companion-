@@ -181,14 +181,35 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
   const [gpsError, setGpsError] = useState<SmartGeoError | null>(null);
   const [gpsDetails, setGpsDetails] = useState<SmartGeoResult | null>(null);
 
-  // Active tour state — preserves the monument's authentic script without overwriting
+  // Active tour state — preserves the monument's authentic script and restores active session across tab switches
   const [activeTour, setActiveTour] = useState<FreeTourData | null>(() => {
     if (initialPoi && selectedCountry.isVietnamLegacy) {
       const match = findClientCuratedTour(initialPoi.nameEs, initialPoi.city);
       if (match) return JSON.parse(JSON.stringify(match));
     }
+    try {
+      const raw = sessionStorage.getItem(`active_audioguide_v1_${selectedCountry.code}`);
+      if (raw) {
+        return JSON.parse(raw) as FreeTourData;
+      }
+    } catch {
+      // ignore storage errors
+    }
     return null;
   });
+
+  useEffect(() => {
+    try {
+      const key = `active_audioguide_v1_${selectedCountry.code}`;
+      if (activeTour) {
+        sessionStorage.setItem(key, JSON.stringify(activeTour));
+      } else {
+        sessionStorage.removeItem(key);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTour, selectedCountry.code]);
   const [isLoadingTour, setIsLoadingTour] = useState<boolean>(false);
   const [tourError, setTourError] = useState<string | null>(null);
   const [activeStopIndex, setActiveStopIndex] = useState<number>(0);
@@ -1014,35 +1035,36 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
             </div>
           </div>
         ) : (
-          <EditorialBanner
-            imageSrc={countryPhotos.tour}
-            imageAlt={`Patrimonio cultural y monumentos para explorar con audioguía en ${selectedCountry.nameEs}`}
-            kicker={`Audioguías · ${selectedCity}`}
-            title={<h1 className="font-display">Explora {selectedCountry.nameEs} a tu ritmo</h1>}
-            subtitle="Guiones históricos paso a paso con paradas en el mapa, audio continuo y consejos de guía local"
-            compact
-            actions={
-              <>
+          <>
+            {/* Compact 1-Row Mobile Header (replaces tall photo banner below sm) */}
+            <div className="sm:hidden flex items-center justify-between gap-2 pb-0.5">
+              <div className="min-w-0">
+                <h1 className="font-display font-bold text-[19px] text-[#18181B] dark:text-[#F4F4F5] leading-tight truncate">
+                  Audioguía
+                </h1>
+                <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] truncate">
+                  {selectedCity} · {selectedCountry.nameEs}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  id="btn-detect-gps"
                   onClick={handleDetectGps}
                   disabled={isLocatingGps}
                   title="Detectar monumento más cercano mediante GPS"
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] border border-[#E7E7EC] dark:border-[#32323B] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] border border-[#E7E7EC] dark:border-[#32323B] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                   <Navigation
                     className={`w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] ${isLocatingGps ? 'animate-spin' : ''}`}
                   />
-                  <span>{isLocatingGps ? 'Buscando...' : 'Cerca de mí'}</span>
+                  <span>{isLocatingGps ? '...' : 'Cerca'}</span>
                 </button>
-
                 <button
                   type="button"
-                  id="btn-saved-tours-toggle"
                   onClick={() => setShowSavedList(!showSavedList)}
                   title="Ver audioguías descargadas para acceso sin conexión"
-                  className={`min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 border ${
+                  aria-label={`Guardados (${savedTours.length})`}
+                  className={`min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap border ${
                     showSavedList
                       ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
                       : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#E7E7EC] dark:border-[#32323B]'
@@ -1053,11 +1075,59 @@ export const FreeTourGuide: React.FC<FreeTourGuideProps> = ({
                       showSavedList ? 'text-[#F06469] dark:text-[#E5484D]' : 'text-[#E5484D] dark:text-[#F06469]'
                     }`}
                   />
-                  <span className="tabular-nums">Guardados ({savedTours.length})</span>
+                  <span className="tabular-nums">{savedTours.length}</span>
                 </button>
-              </>
-            }
-          />
+              </div>
+            </div>
+
+            {/* Desktop/Tablet Editorial Banner */}
+            <div className="hidden sm:block">
+              <EditorialBanner
+                imageSrc={countryPhotos.tour}
+                imageAlt={`Patrimonio cultural y monumentos para explorar con audioguía en ${selectedCountry.nameEs}`}
+                kicker={`Audioguías · ${selectedCity}`}
+                title={<h1 className="font-display">Explora {selectedCountry.nameEs} a tu ritmo</h1>}
+                subtitle="Guiones históricos paso a paso con paradas en el mapa, audio continuo y consejos de guía local"
+                compact
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      id="btn-detect-gps"
+                      onClick={handleDetectGps}
+                      disabled={isLocatingGps}
+                      title="Detectar monumento más cercano mediante GPS"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] border border-[#E7E7EC] dark:border-[#32323B] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      <Navigation
+                        className={`w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] ${isLocatingGps ? 'animate-spin' : ''}`}
+                      />
+                      <span>{isLocatingGps ? 'Buscando...' : 'Cerca de mí'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="btn-saved-tours-toggle"
+                      onClick={() => setShowSavedList(!showSavedList)}
+                      title="Ver audioguías descargadas para acceso sin conexión"
+                      className={`min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 border ${
+                        showSavedList
+                          ? 'bg-[#18181B] dark:bg-[#F4F4F5] text-white dark:text-[#111113] border-[#18181B] dark:border-[#F4F4F5]'
+                          : 'bg-white dark:bg-[#1A1A1E] hover:bg-[#F3F3F5] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] border-[#E7E7EC] dark:border-[#32323B]'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3.5 h-3.5 ${
+                          showSavedList ? 'text-[#F06469] dark:text-[#E5484D]' : 'text-[#E5484D] dark:text-[#F06469]'
+                        }`}
+                      />
+                      <span className="tabular-nums">Guardados ({savedTours.length})</span>
+                    </button>
+                  </>
+                }
+              />
+            </div>
+          </>
         )}
 
         {/* Saved Offline Tours Drawer */}

@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private root document for an authenticated traveler.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "updatedAt"]
+    },
+    "CountrySnapshot": {
+      "title": "CountrySnapshot",
+      "description": "Personal cloud backup of hotel, checklist, allergy profile, favorite restaurants, and local expenses for a destination country.",
+      "type": "object",
+      "properties": {
+        "countryCode": {
+          "type": "string",
+          "maxLength": 8,
+          "pattern": "^[A-Z]{2,4}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hotelName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "hotelAddress": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "hotelLocalAddress": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "hotelCity": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "hotelLat": {
+          "type": "number"
+        },
+        "hotelLng": {
+          "type": "number"
+        },
+        "allergyIds": {
+          "type": "array"
+        },
+        "checklistDoneIds": {
+          "type": "array"
+        },
+        "customChecklistLabels": {
+          "type": "array"
+        },
+        "favoriteRestaurantIds": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["countryCode", "ownerId", "updatedAt"]
+    },
+    "UserTripRef": {
+      "title": "UserTripRef",
+      "description": "Owner-scoped index entry referencing a shared trip joined or created by the user.",
+      "type": "object",
+      "properties": {
+        "tripId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "countryCode": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tripId", "title", "countryCode", "role", "joinedAt"]
+    },
+    "SharedTrip": {
+      "title": "SharedTrip",
+      "description": "Collaborative travel workspace shared between a couple or group via an invite code.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "countryCode": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "hotelName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "hotelAddress": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "countryCode", "ownerId", "ownerName", "createdAt", "updatedAt"]
+    },
+    "SharedTripMember": {
+      "title": "SharedTripMember",
+      "description": "Membership record authorizing a traveler to read and contribute to a shared trip.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "SharedTripExpense": {
+      "title": "SharedTripExpense",
+      "description": "Expense entry logged by a member of a shared trip.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["food", "transport", "shopping", "tickets", "other"]
+        },
+        "amountLocal": {
+          "type": "number"
+        },
+        "amountHome": {
+          "type": "number"
+        },
+        "currencyCode": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "paidByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paidByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["label", "category", "amountLocal", "amountHome", "currencyCode", "paidByUid", "paidByName", "createdAt"]
+    },
+    "SharedTripStop": {
+      "title": "SharedTripStop",
+      "description": "Shared itinerary stop or activity inside a group trip.",
+      "type": "object",
+      "properties": {
+        "dayNumber": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "timeSlot": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isVisited": {
+          "type": "boolean"
+        },
+        "addedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dayNumber", "title", "isVisited", "addedByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user root profile."
+    },
+    "/users/{userId}/countrySnapshots/{countryCode}": {
+      "schema": { "$ref": "#/entities/CountrySnapshot" },
+      "description": "Owner-only per-country backup of hotel, checklist, allergies, and favorite restaurants."
+    },
+    "/users/{userId}/tripRefs/{tripId}": {
+      "schema": { "$ref": "#/entities/UserTripRef" },
+      "description": "Owner-only index of shared trips the user belongs to."
+    },
+    "/sharedTrips/{tripId}": {
+      "schema": { "$ref": "#/entities/SharedTrip" },
+      "description": "Shared couple/group trip root document."
+    },
+    "/sharedTrips/{tripId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/SharedTripMember" },
+      "description": "Authorized members of a shared trip (Master Gate source of truth)."
+    },
+    "/sharedTrips/{tripId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SharedTripExpense" },
+      "description": "Real-time shared trip expenses."
+    },
+    "/sharedTrips/{tripId}/stops/{stopId}": {
+      "schema": { "$ref": "#/entities/SharedTripStop" },
+      "description": "Real-time shared trip itinerary stops."
+    }
+  }
+}

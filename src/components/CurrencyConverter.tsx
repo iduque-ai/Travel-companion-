@@ -14,6 +14,7 @@ import {
   ReceiptText,
   CreditCard,
   Info,
+  Camera,
 } from 'lucide-react';
 import { CurrencyCode, ExchangeRatesData } from '../types';
 import { CountryProfile } from '../data/countries';
@@ -39,6 +40,7 @@ import {
   getSavedDailyBudgetVnd,
   saveDailyBudgetVnd,
   isTodayTimestamp,
+  subscribeExpenses,
 } from '../utils/expenseStorage';
 
 interface CurrencyConverterProps {
@@ -52,6 +54,7 @@ interface CurrencyConverterProps {
   selectedCountry: CountryProfile;
   onOpenCountryModal?: () => void;
   onOpenBigScreen?: (payload: BigScreenPayload) => void;
+  onOpenCameraModal?: () => void;
 }
 
 export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
@@ -63,6 +66,7 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
   onSelectCurrency,
   selectedCountry,
   onOpenBigScreen,
+  onOpenCameraModal,
 }) => {
   const localCurrency = selectedCountry.currency;
   const useThousands = localCurrency.useThousandsInput;
@@ -140,6 +144,11 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
       getSavedDailyBudgetVnd(selectedCountry.code, selectedCountry.currency.defaultDailyBudget)
     );
   }, [selectedCountry.code, selectedCountry.currency.defaultDailyBudget, shoppingCulture.defaultPresetId]);
+
+  // Live-sync expenses logged from Mi viaje or Camera price translator
+  useEffect(() => {
+    return subscribeExpenses(selectedCountry.code, setExpenses);
+  }, [selectedCountry.code]);
 
   // Keep foreign equivalent in sync when reference currency or live rate updates
   useEffect(() => {
@@ -397,8 +406,8 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
       {/* TOP WORKSPACE: COMPACT DAYLIGHT PHOTO + ELEVATED WHITE CONVERTER */}
       <section aria-label={`Conversor de ${localCurrency.nameEs}`} className="space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch">
-          {/* Compact Bright Daylight Country Photo Card (No dark scrim!) */}
-          <div className="lg:col-span-5 relative h-[132px] sm:h-[168px] lg:h-auto lg:min-h-[188px] rounded-2xl overflow-hidden bg-[#EFEFF2] dark:bg-[#1E1E24] shadow-[0_2px_10px_-4px_rgba(24,24,27,0.12)] border border-black/5 dark:border-white/5">
+          {/* Compact Bright Daylight Country Photo Card (Desktop lg+ only — mobile goes straight to inputs) */}
+          <div className="hidden lg:block lg:col-span-5 relative lg:h-auto lg:min-h-[188px] rounded-2xl overflow-hidden bg-[#EFEFF2] dark:bg-[#1E1E24] shadow-[0_2px_10px_-4px_rgba(24,24,27,0.12)] border border-black/5 dark:border-white/5">
             {countryPhotos.converter && !heroImgError ? (
               <img
                 src={countryPhotos.converter}
@@ -415,7 +424,7 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
               </div>
             )}
 
-            {/* Floating Crisp White Rate Pill (Top-Right) */}
+            {/* Floating Crisp White Rate Pill (Top-Right, desktop) */}
             <button
               type="button"
               onClick={onRefreshRates}
@@ -442,26 +451,63 @@ export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
             <div className="px-4 sm:px-5 pt-3.5 pb-2 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h1 className="font-display font-bold text-[15px] sm:text-[17px] text-[#18181B] dark:text-[#F4F4F5] leading-tight truncate">
-                  Conversor de {localCurrency.nameEs}
+                  {localCurrency.nameEs}
                 </h1>
                 {useThousands && (
-                  <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
-                    Los miles (.000 {localCurrency.symbol}) se añaden solos
+                  <p className="text-[11px] text-[#63636B] dark:text-[#A1A1AA] mt-0.5 truncate">
+                    Miles (.000 {localCurrency.symbol}) automáticos
                   </p>
                 )}
               </div>
 
-              {hasActiveConversion && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {/* Inline Live Rate Pill on Mobile/Tablet (photo hidden below lg) */}
                 <button
                   type="button"
-                  onClick={clearAmount}
-                  className="min-h-[34px] px-3 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E7E7EC] dark:hover:bg-[#2E2E37] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                  title="Poner a cero"
+                  onClick={onRefreshRates}
+                  disabled={!isOnline || isRefreshing}
+                  className="lg:hidden min-h-[34px] px-2.5 py-1 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E7E7EC] dark:hover:bg-[#2E2E37] text-[12px] font-semibold text-[#18181B] dark:text-[#F4F4F5] tabular-nums inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-default whitespace-nowrap"
+                  title={isOnline ? 'Actualizar tipo de cambio' : 'Tipo de cambio guardado para uso sin conexión'}
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Limpiar</span>
+                  <span>
+                    1 {currSymbol} = {formatRatePill(homeToLocalRate)}
+                  </span>
+                  {isOnline && (
+                    <RefreshCw
+                      className={`w-3 h-3 text-[#63636B] dark:text-[#A1A1AA] ${
+                        isRefreshing ? 'animate-spin text-[#E5484D]' : ''
+                      }`}
+                    />
+                  )}
                 </button>
-              )}
+
+                {onOpenCameraModal && (
+                  <button
+                    id="btn-open-camera-converter"
+                    type="button"
+                    onClick={onOpenCameraModal}
+                    className="min-h-[34px] px-2.5 sm:px-3 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#FFE4E6] dark:hover:bg-[#381B1F] text-[#E5484D] dark:text-[#F06469] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    title="Hacer foto a un precio, cartel o carta para convertirlo"
+                    aria-label="Traducir foto y convertir precios"
+                  >
+                    <Camera className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Foto precio</span>
+                  </button>
+                )}
+
+                {hasActiveConversion && (
+                  <button
+                    type="button"
+                    onClick={clearAmount}
+                    className="min-h-[34px] px-2.5 sm:px-3 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E7E7EC] dark:hover:bg-[#2E2E37] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    title="Poner a cero"
+                    aria-label="Limpiar importe"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Limpiar</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Same-currency helper strip */}

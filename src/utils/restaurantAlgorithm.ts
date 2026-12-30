@@ -1,14 +1,40 @@
-import { RestaurantItem, BudgetPreference, CuisineFilterType, RestaurantSortOption, RestaurantScoreBreakdown } from '../types';
+import {
+  RestaurantItem,
+  BudgetPreference,
+  CuisineFilterType,
+  RestaurantSortOption,
+  RestaurantScoreBreakdown,
+  RestaurantAuthenticityStatus,
+} from '../types';
 import { calculateDistanceKm } from './geolocation';
+import { MealMoment } from './travelIntelligence';
 
 /**
- * Global parameters for Bayesian ranking across verified Vietnamese restaurants.
+ * Global parameters for Bayesian ranking across verified restaurants.
  * - GLOBAL_AVG_RATING: Global average rating among top-tier spots (4.65)
  * - BAYESIAN_THRESHOLD_WEIGHT (m): Dampening constant (25).
  *   Prevents a 5.0 with only 12 reviews from outranking a 4.8 with 4,000 reviews.
  */
 export const GLOBAL_AVG_RATING = 4.65;
 export const BAYESIAN_THRESHOLD_WEIGHT = 25;
+
+export interface RestaurantEvaluationContext {
+  userCoords?: { lat: number; lng: number } | null;
+  mealMoment?: MealMoment;
+  destHour?: number;
+}
+
+export interface MealMomentAffinityResult {
+  multiplier: number;
+  match: 'ideal' | 'neutral' | 'off_peak';
+}
+
+export interface TouristTrapAssessment {
+  multiplier: number;
+  status: RestaurantAuthenticityStatus;
+  riskScore: number;
+  reason?: string;
+}
 
 /**
  * Filter criteria strictly requested:
@@ -139,8 +165,368 @@ export function calculateBudgetAffinity(
 }
 
 /**
+ * Extracts earliest opening hour and latest closing hour from simple strings like "07:00 - 15:00" or "18:00 - 23:30".
+ */
+function parseSimpleHourWindow(openingHours?: string): { openHour: number; closeHour: number } | null {
+  if (!openingHours) return null;
+  const matches = openingHours.match(/(\d{1,2}):(\d{2})/g);
+  if (!matches || matches.length < 2) return null;
+  const toDecimal = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    if (Number.isNaN(h) || Number.isNaN(m)) return null;
+    return h + m / 60;
+  };
+  const openHour = toDecimal(matches[0]);
+  const closeHour = toDecimal(matches[matches.length - 1]);
+  if (openHour === null || closeHour === null) return null;
+  return { openHour, closeHour };
+}
+
+/**
+ * Signal: Time of Day / Meal Moment Affinity
+ * Boosts spots aligned with the destination's local meal moment (breakfast, lunch, snack, dinner)
+ * and softly nudges down off-peak or currently closed venues.
+ */
+export function calculateMealMomentAffinity(
+  restaurant: RestaurantItem,
+  mealMoment?: MealMoment,
+  destHour?: number
+): MealMomentAffinityResult {
+  if (!mealMoment) {
+    return { multiplier: 1.0, match: 'neutral' };
+  }
+
+  const haystack = normalizeSearchText(
+    [
+      restaurant.name,
+      restaurant.nameVi,
+      restaurant.category,
+      restaurant.mustOrderDish,
+      restaurant.description,
+      ...(restaurant.specialties || []),
+      ...(restaurant.cuisineTypes || []),
+    ].join(' ')
+  );
+
+  const isCafeOrBakery =
+    restaurant.category === 'Café de Especialidad' ||
+    Boolean(restaurant.cuisineTypes?.includes('cafe')) ||
+    /\b(cafe|coffee|ca phe|bakery|panaderia|pasteleria|churreria|matcha|brunch|desayuno|croissant|tea|kissaten|postre|helado)\b/.test(
+      haystack
+    );
+
+  const isMorningLocal =
+    /\b(pho|banh mi|banh cuon|xoi|onigiri|desayuno|brunch|churro|tostada|dim sum|congee)\b/.test(
+      haystack
+    );
+
+  const isLunchStaple =
+    restaurant.category === 'Street Food / Puesto Callejero' ||
+    restaurant.category === 'Bocadillos & Bánh Mì' ||
+    restaurant.category === 'Restaurante Tradicional' ||
+    Boolean(restaurant.cuisineTypes?.includes('street_food')) ||
+    /\b(ramen|bun cha|com|bento|udon|soba|menu del dia|bocadillo|tapas|tacos|noodle|fideos|cao lau|mi quang)\b/.test(
+      haystack
+    );
+
+  const isSnackSpot =
+    isCafeOrBakery ||
+    /\b(takoyaki|banh mi|che|street food|merienda|churro|crepe|gelato|helado|dulce|te|boba|snack)\b/.test(
+      haystack
+    );
+
+  const isDinnerFocused =
+    restaurant.category === 'Alta Cocina / Michelin' ||
+    restaurant.priceTier >= 3 ||
+    Boolean(restaurant.cuisineTypes?.includes('seafood')) ||
+    /\b(izakaya|yakitori|yakiniku|kaiseki|omakase|michelin|hotpot|lau|asador|brasa|parrilla|bistro|vino|wine|cocktail|bar de tapas|cena|dinner|steak|marisco|seafood|sushi|bar)\b/.test(
+      haystack
+    );
+
+  const hours = parseSimpleHourWindow(restaurant.openingHours);
+  let multiplier = 1.0;
+  let match: 'ideal' | 'neutral' | 'off_peak' = 'neutral';
+
+  switch (mealMoment) {
+    case 'breakfast':
+      if (isCafeOrBakery || isMorningLocal) {
+        multiplier = 1.16;
+        match = 'ideal';
+      } else if (hours && hours.openHour <= 9.5) {
+        multiplier = 1.08;
+        match = 'ideal';
+      } else if (isDinnerFocused || (hours && hours.openHour >= 16)) {
+        multiplier = 0.82;
+        match = 'off_peak';
+      }
+      break;
+
+    case 'lunch':
+      if (hours && hours.openHour >= 17) {
+        multiplier = 0.82;
+        match = 'off_peak';
+      } else if (isLunchStaple) {
+        multiplier = 1.10;
+        match = 'ideal';
+      } else if (isCafeOrBakery && !isLunchStaple) {
+        multiplier = 0.94;
+      }
+      break;
+
+    case 'snack':
+      if (isSnackSpot) {
+        multiplier = 1.15;
+        match = 'ideal';
+      } else if (restaurant.priceTier >= 3 || (hours && hours.openHour >= 19)) {
+        multiplier = 0.90;
+        match = 'off_peak';
+      }
+      break;
+
+    case 'dinner':
+      if (hours && hours.closeHour > hours.openHour && hours.closeHour <= 18.5) {
+        multiplier = 0.82;
+        match = 'off_peak';
+      } else if (isDinnerFocused) {
+        multiplier = 1.13;
+        match = 'ideal';
+      } else if (isCafeOrBakery && !isDinnerFocused) {
+        multiplier = 0.86;
+        match = 'off_peak';
+      } else if (restaurant.category === 'Restaurante Tradicional') {
+        multiplier = 1.06;
+        match = 'ideal';
+      }
+      break;
+  }
+
+  // Meaningful nudge if venue is explicitly known to be closed right now
+  if (restaurant.isOpenNow === false) {
+    multiplier *= 0.84;
+    if (match === 'ideal') match = 'neutral';
+  } else if (
+    restaurant.isOpenNow === undefined &&
+    typeof destHour === 'number' &&
+    hours
+  ) {
+    const isOvernight = hours.closeHour < hours.openHour;
+    const isCurrentlyOpen = isOvernight
+      ? destHour >= hours.openHour || destHour < hours.closeHour
+      : destHour >= hours.openHour && destHour < hours.closeHour;
+    if (!isCurrentlyOpen) {
+      multiplier *= 0.84;
+      if (match === 'ideal') match = 'neutral';
+    }
+  }
+
+  return {
+    multiplier: Number(multiplier.toFixed(3)),
+    match,
+  };
+}
+
+const TOURIST_BAIT_PATTERNS = [
+  'tourist',
+  'turistic',
+  'trampa',
+  'all you can eat',
+  'buffet internacional',
+  'international buffet',
+  'hard rock',
+  'planet hollywood',
+  'rooftop lounge',
+  'paella y sangria',
+  'photo menu',
+  'menu turistico',
+];
+
+const HIGH_TOURIST_CORRIDORS = [
+  'ramblas',
+  'las ramblas',
+  'plaza mayor',
+  'san marco',
+  'piazza navona',
+  'fontana di trevi',
+  'champs elysees',
+  'times square',
+  'khao san',
+  'bui vien',
+  'dotonbori',
+  'leicester square',
+  'piccadilly',
+];
+
+const AUTHENTIC_LOCAL_SIGNALS = [
+  'local',
+  'locales',
+  'tradicional',
+  'traditional',
+  'familiar',
+  'family',
+  'barrio',
+  'autentic',
+  'authentic',
+  'generaciones',
+  'michelin',
+  'bib gourmand',
+  'callejero',
+  'joya oculta',
+  'artesanal',
+  'casero',
+  'casera',
+  'de toda la vida',
+  'especialidad',
+  'izakaya',
+  'omakase',
+  'kaiseki',
+  'pho',
+  'bun cha',
+];
+
+/**
+ * Signal: Tourist Trap Detector vs. Authentic Local Gem
+ * Combines review-volume/rating divergence ("mass footfall, mediocre food"),
+ * price-to-quality mismatch, tourist-corridor heuristics, and authenticity cues.
+ */
+export function evaluateTouristTrapSignal(
+  restaurant: RestaurantItem
+): TouristTrapAssessment {
+  let riskScore = 0;
+  let primaryRiskReason: string | undefined;
+
+  const fullText = normalizeSearchText(
+    [
+      restaurant.name,
+      restaurant.district,
+      restaurant.address || '',
+      restaurant.category,
+      restaurant.mustOrderDish,
+      restaurant.description,
+      restaurant.travelerTips,
+      restaurant.badgeLabel || '',
+    ].join(' ')
+  );
+
+  const locationText = normalizeSearchText(
+    `${restaurant.district || ''} ${restaurant.address || ''}`
+  );
+
+  // 1. Classic tourist-trap signature: huge review volume but mediocre rating ("mass footfall, average food")
+  if (restaurant.reviewsCount >= 4000 && restaurant.rating < 4.35) {
+    riskScore += 54;
+    primaryRiskReason = 'Muy masificado con nota justa';
+  } else if (restaurant.reviewsCount >= 1500 && restaurant.rating < 4.35) {
+    riskScore += 44;
+    primaryRiskReason = 'Muchas reseñas con nota justa';
+  } else if (restaurant.reviewsCount >= 800 && restaurant.rating < 4.25) {
+    riskScore += 36;
+    primaryRiskReason = 'Muchas reseñas con nota justa';
+  } else if (restaurant.reviewsCount >= 3000 && restaurant.rating < 4.45) {
+    riskScore += 24;
+    primaryRiskReason = 'Muy masificado';
+  }
+
+  // 2. Price vs quality mismatch (expensive venue with sub-par rating)
+  if (restaurant.priceTier >= 3 && restaurant.rating < 4.4) {
+    riskScore += 26;
+    primaryRiskReason = primaryRiskReason || 'Precio alto para su valoración';
+  } else if (restaurant.priceTier >= 3 && restaurant.reviewsCount >= 1200 && restaurant.rating < 4.5) {
+    riskScore += 15;
+  }
+
+  // 3. Explicit tourist-bait cues in name / description / tips
+  if (TOURIST_BAIT_PATTERNS.some((p) => fullText.includes(p))) {
+    riskScore += 30;
+    primaryRiskReason = primaryRiskReason || 'Perfil muy turístico';
+  }
+
+  // 4. Hyper-tourist corridor + below-excellence rating
+  if (
+    HIGH_TOURIST_CORRIDORS.some((zone) => locationText.includes(zone)) &&
+    restaurant.rating < 4.45 &&
+    restaurant.reviewsCount >= 300
+  ) {
+    riskScore += 22;
+    primaryRiskReason = primaryRiskReason || 'Zona muy turística';
+  }
+
+  // 5. Authenticity & local-favorite counter-signals (selective, not triggered by default category alone)
+  let authenticityPoints = 0;
+
+  if (
+    restaurant.category === 'Street Food / Puesto Callejero' ||
+    restaurant.category === 'Bocadillos & Bánh Mì' ||
+    restaurant.category === 'Café de Especialidad'
+  ) {
+    authenticityPoints += 12;
+  } else if (restaurant.category === 'Restaurante Tradicional') {
+    authenticityPoints += 6;
+  }
+
+  if (restaurant.isCashOnly && restaurant.rating >= 4.5) {
+    // Cash-only high-rated venues are strongly correlated with authentic neighborhood spots
+    authenticityPoints += 14;
+  }
+
+  if (
+    restaurant.nameVi &&
+    normalizeSearchText(restaurant.nameVi) !== normalizeSearchText(restaurant.name)
+  ) {
+    authenticityPoints += 10;
+  }
+
+  const descriptionText = normalizeSearchText(
+    [restaurant.description, restaurant.travelerTips, restaurant.badgeLabel || ''].join(' ')
+  );
+  if (AUTHENTIC_LOCAL_SIGNALS.some((cue) => descriptionText.includes(cue))) {
+    authenticityPoints += 14;
+  }
+
+  if (restaurant.rating >= 4.65 && restaurant.reviewsCount >= 50) {
+    authenticityPoints += 10;
+  }
+
+  // Do not let generic wording erase strong volume-vs-rating tourist-trap evidence
+  const maxOffset = riskScore >= 44 ? 8 : 32;
+  const netRisk = riskScore - Math.min(authenticityPoints, maxOffset);
+
+  if (netRisk >= 60) {
+    return {
+      multiplier: 0.74,
+      status: 'tourist_trap_risk',
+      riskScore: netRisk,
+      reason: primaryRiskReason || 'Posible trampa turística',
+    };
+  }
+
+  if (netRisk >= 36) {
+    return {
+      multiplier: 0.82,
+      status: 'tourist_trap_risk',
+      riskScore: netRisk,
+      reason: primaryRiskReason || 'Posible zona turística',
+    };
+  }
+
+  if (riskScore === 0 && authenticityPoints >= 28 && restaurant.rating >= 4.55) {
+    return {
+      multiplier: 1.07,
+      status: 'authentic_local',
+      riskScore: 0,
+      reason: 'Muy local',
+    };
+  }
+
+  return {
+    multiplier: 1.0,
+    status: 'neutral',
+    riskScore: Math.max(0, netRisk),
+  };
+}
+
+/**
  * Value For Money Score ("Calidad por Đồng invertido"):
- * Evaluates how much gastronomic excellence the traveler receives per VND spent.
+ * Evaluates how much gastronomic excellence the traveler receives per unit spent.
  */
 export function calculateValueForMoneyScore(
   bayesianRating: number,
@@ -154,16 +540,36 @@ export function calculateValueForMoneyScore(
 
 /**
  * Master Restaurant Scoring Function:
- * Integrates Bayesian quality, volume trust, budget affinity, and proximity.
+ * Integrates Bayesian quality, volume trust, budget affinity,
+ * time-of-day meal fit, tourist-trap vs local authenticity, and proximity.
  */
 export function evaluateRestaurant(
   restaurant: RestaurantItem,
   budgetPref: BudgetPreference,
-  userCoords?: { lat: number; lng: number } | null
+  coordsOrContext?: { lat: number; lng: number } | RestaurantEvaluationContext | null
 ): RestaurantScoreBreakdown {
+  const isContextObj =
+    coordsOrContext !== null &&
+    coordsOrContext !== undefined &&
+    ('mealMoment' in coordsOrContext ||
+      'destHour' in coordsOrContext ||
+      'userCoords' in coordsOrContext);
+
+  const userCoords = isContextObj
+    ? (coordsOrContext as RestaurantEvaluationContext).userCoords
+    : (coordsOrContext as { lat: number; lng: number } | null | undefined);
+  const mealMoment = isContextObj
+    ? (coordsOrContext as RestaurantEvaluationContext).mealMoment
+    : undefined;
+  const destHour = isContextObj
+    ? (coordsOrContext as RestaurantEvaluationContext).destHour
+    : undefined;
+
   const bayesianRating = calculateBayesianRating(restaurant.rating, restaurant.reviewsCount);
   const volumeBonus = calculateVolumeConfidenceBonus(restaurant.reviewsCount);
   const budgetMatchMultiplier = calculateBudgetAffinity(restaurant, budgetPref);
+  const mealAffinity = calculateMealMomentAffinity(restaurant, mealMoment, destHour);
+  const trapAssessment = evaluateTouristTrapSignal(restaurant);
   const valueScore = calculateValueForMoneyScore(bayesianRating, restaurant.avgPriceVnd);
 
   let distanceKm: number | undefined;
@@ -176,22 +582,41 @@ export function evaluateRestaurant(
       restaurant.lat,
       restaurant.lng
     );
-    // Walking distance boost (< 1.5 km gets up to +3% convenience bonus)
+    // Gradual proximity curve: walking distance boost, smooth decay when far away
     if (distanceKm <= 1.5) {
       proximityMultiplier = 1.03;
+    } else if (distanceKm <= 4.0) {
+      proximityMultiplier = 1.0;
+    } else if (distanceKm <= 8.0) {
+      proximityMultiplier = 0.96;
+    } else {
+      proximityMultiplier = 0.91;
     }
   }
 
   // Final Composite Score formula:
   // Base Score = BayesianRating * VolumeBonus
-  // Adjusted Score = Base Score * BudgetMatchMultiplier * ProximityMultiplier
+  // Adjusted Score = Base Score * Budget * MealMoment * Authenticity * Proximity
   const baseScore = bayesianRating * volumeBonus;
-  const finalScore = Number((baseScore * budgetMatchMultiplier * proximityMultiplier).toFixed(3));
+  const finalScore = Number(
+    (
+      baseScore *
+      budgetMatchMultiplier *
+      mealAffinity.multiplier *
+      trapAssessment.multiplier *
+      proximityMultiplier
+    ).toFixed(3)
+  );
 
   return {
     bayesianRating,
     volumeBonus,
     budgetMatchMultiplier,
+    mealMomentMultiplier: mealAffinity.multiplier,
+    mealMomentMatch: mealAffinity.match,
+    authenticityMultiplier: trapAssessment.multiplier,
+    authenticityStatus: trapAssessment.status,
+    authenticityReason: trapAssessment.reason,
     valueScore,
     distanceKm: distanceKm !== undefined ? Number(distanceKm.toFixed(2)) : undefined,
     finalScore,
@@ -199,13 +624,13 @@ export function evaluateRestaurant(
 }
 
 /**
- * Sorts restaurants according to user choice
+ * Sorts restaurants according to user choice and dining context.
  */
 export function sortRestaurants(
   restaurants: RestaurantItem[],
   sortOption: RestaurantSortOption,
   budgetPref: BudgetPreference,
-  userCoords?: { lat: number; lng: number } | null
+  coordsOrContext?: { lat: number; lng: number } | RestaurantEvaluationContext | null
 ): Array<{
   restaurant: RestaurantItem;
   breakdown: RestaurantScoreBreakdown;
@@ -213,7 +638,7 @@ export function sortRestaurants(
   // Pre-calculate breakdown for all
   const scoredList = restaurants.map((r) => ({
     restaurant: r,
-    breakdown: evaluateRestaurant(r, budgetPref, userCoords),
+    breakdown: evaluateRestaurant(r, budgetPref, coordsOrContext),
   }));
 
   scoredList.sort((a, b) => {

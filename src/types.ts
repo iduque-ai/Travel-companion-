@@ -140,10 +140,17 @@ export interface RestaurantMenuData {
   source: 'google_places_live' | 'curated_database' | 'ai_extracted' | 'google_grounding_live';
 }
 
+export type RestaurantAuthenticityStatus = 'authentic_local' | 'neutral' | 'tourist_trap_risk';
+
 export interface RestaurantScoreBreakdown {
   bayesianRating: number; // Puntuación ponderada amortiguada
   volumeBonus: number; // Multiplicador de confianza por volumen
   budgetMatchMultiplier: number; // Factor de encaje de presupuesto
+  mealMomentMultiplier: number; // Ajuste según hora local y momento de comida
+  mealMomentMatch?: 'ideal' | 'neutral' | 'off_peak';
+  authenticityMultiplier: number; // Ajuste anti-trampa turística / autenticidad local
+  authenticityStatus: RestaurantAuthenticityStatus;
+  authenticityReason?: string;
   valueScore: number; // Relación calidad/precio
   distanceKm?: number; // Distancia en km desde el usuario
   finalScore: number; // Puntuación final calculada

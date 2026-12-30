@@ -60,12 +60,31 @@ export function getSavedExpenses(countryCode: string = 'VN'): TravelExpense[] {
   }
 }
 
+const EXPENSES_EVENT_NAME = 'travel-expenses-changed';
+
 export function saveExpenses(expenses: TravelExpense[], countryCode: string = 'VN'): void {
   try {
     localStorage.setItem(expensesKeyFor(countryCode), JSON.stringify(expenses));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(EXPENSES_EVENT_NAME, { detail: { countryCode, expenses } }));
+    }
   } catch {
     // ignore quota errors
   }
+}
+
+export function subscribeExpenses(
+  countryCode: string,
+  cb: (expenses: TravelExpense[]) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => cb(getSavedExpenses(countryCode));
+  window.addEventListener(EXPENSES_EVENT_NAME, handler);
+  window.addEventListener('storage', handler);
+  return () => {
+    window.removeEventListener(EXPENSES_EVENT_NAME, handler);
+    window.removeEventListener('storage', handler);
+  };
 }
 
 export function addTravelExpense(

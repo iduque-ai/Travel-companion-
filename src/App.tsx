@@ -10,8 +10,8 @@ import { VietnameseTranslator } from './components/VietnameseTranslator';
 import { RestaurantFinder } from './components/RestaurantFinder';
 import { TripPlanner } from './components/TripPlanner';
 import { FreeTourGuide } from './components/FreeTourGuide';
+import { FloatingAudioMiniPlayer } from './components/FloatingAudioMiniPlayer';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { Footer } from './components/Footer';
 import { PermissionsModal } from './components/PermissionsModal';
 import { EmergencyModal } from './components/EmergencyModal';
 import { VoiceSettingsModal } from './components/VoiceSettingsModal';
@@ -26,6 +26,9 @@ import { useTheme } from './hooks/useTheme';
 import { BigScreenCardModal, BigScreenPayload } from './components/BigScreenCardModal';
 import { HotelCardModal } from './components/HotelCardModal';
 import { CountrySelectorModal } from './components/CountrySelectorModal';
+import { CloudSyncModal } from './components/CloudSyncModal';
+import { CameraTranslateModal } from './components/CameraTranslateModal';
+import { OfflinePackModal } from './components/OfflinePackModal';
 import { CountryProfile } from './data/countries';
 import {
   calculateHomeToLocalRate,
@@ -72,6 +75,20 @@ export default function App() {
   const [isEmergencyModalOpen, setIsEmergencyModalOpen] = useState<boolean>(false);
   const [isVoiceSettingsOpen, setIsVoiceSettingsOpen] = useState<boolean>(false);
   const [isHotelModalOpen, setIsHotelModalOpen] = useState<boolean>(false);
+  const [isCloudModalOpen, setIsCloudModalOpen] = useState<boolean>(false);
+  const [cloudInitialSection, setCloudInitialSection] = useState<'backup' | 'shared'>('backup');
+  const [isCameraModalOpen, setIsCameraModalOpen] = useState<boolean>(false);
+  const [isOfflinePackOpen, setIsOfflinePackOpen] = useState<boolean>(false);
+
+  const showToastNotice = useCallback((message: string) => {
+    setOfflineToast(message);
+    setTimeout(() => setOfflineToast(null), 3400);
+  }, []);
+
+  const handleOpenCloudModal = useCallback((section: 'backup' | 'shared' = 'backup') => {
+    setCloudInitialSection(section);
+    setIsCloudModalOpen(true);
+  }, []);
 
   // Centralized shared itinerary state for Maps & Planner scoped to selectedCountry
   const itineraryState = useItineraryState(selectedCountry);
@@ -356,6 +373,8 @@ export default function App() {
         onToggleDarkMode={toggleDarkMode}
         onOpenHotelModal={() => setIsHotelModalOpen(true)}
         onOpenBigScreen={setBigScreenPayload}
+        onOpenCloudModal={handleOpenCloudModal}
+        onOpenOfflinePackModal={() => setIsOfflinePackOpen(true)}
       />
 
       {/* Contextual Offline Strip (Only rendered when actually offline) */}
@@ -458,8 +477,44 @@ export default function App() {
         selectedCountry={selectedCountry}
       />
 
+      {/* Cloud Backup & Shared Group Trips Modal */}
+      <CloudSyncModal
+        isOpen={isCloudModalOpen}
+        onClose={() => setIsCloudModalOpen(false)}
+        selectedCountry={selectedCountry}
+        selectedCurrency={selectedCurrency}
+        ratesData={ratesData}
+        initialSection={cloudInitialSection}
+        onNotify={showToastNotice}
+      />
+
+      {/* Quick Camera Translator & Price Converter Modal */}
+      <CameraTranslateModal
+        isOpen={isCameraModalOpen}
+        onClose={() => setIsCameraModalOpen(false)}
+        selectedCountry={selectedCountry}
+        selectedCurrency={selectedCurrency}
+        ratesData={ratesData}
+        isOnline={isOnline}
+        onNotify={showToastNotice}
+      />
+
+      {/* 1-Tap Offline Readiness Pack Modal */}
+      <OfflinePackModal
+        isOpen={isOfflinePackOpen}
+        onClose={() => setIsOfflinePackOpen(false)}
+        selectedCountry={selectedCountry}
+        selectedCurrency={selectedCurrency}
+        ratesData={ratesData}
+        isOnline={isOnline}
+        onRefreshRates={() => refreshRates(true, false)}
+        onOpenHotelModal={() => setIsHotelModalOpen(true)}
+        onOpenCloudModal={() => handleOpenCloudModal('backup')}
+        onNotify={showToastNotice}
+      />
+
       {/* Main Content Area */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 sm:pt-6 min-w-0 overflow-x-hidden pb-8 md:pb-12">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 sm:pt-6 min-w-0 overflow-x-hidden pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:pb-12">
         {activeTab === 'converter' && (
           <CurrencyConverter
             ratesData={ratesData}
@@ -472,6 +527,7 @@ export default function App() {
             selectedCountry={selectedCountry}
             onOpenCountryModal={() => setIsCountryModalOpen(true)}
             onOpenBigScreen={setBigScreenPayload}
+            onOpenCameraModal={() => setIsCameraModalOpen(true)}
           />
         )}
 
@@ -482,6 +538,7 @@ export default function App() {
             selectedCountry={selectedCountry}
             onOpenVoiceSettings={() => setIsVoiceSettingsOpen(true)}
             onOpenBigScreen={setBigScreenPayload}
+            onOpenCameraModal={() => setIsCameraModalOpen(true)}
           />
         )}
 
@@ -513,6 +570,8 @@ export default function App() {
             onOpenPermissionsModal={() => setIsPermissionsModalOpen(true)}
             onOpenHotelModal={() => setIsHotelModalOpen(true)}
             onOpenBigScreen={setBigScreenPayload}
+            onOpenCloudModal={handleOpenCloudModal}
+            onOpenOfflinePackModal={() => setIsOfflinePackOpen(true)}
           />
         )}
 
@@ -526,17 +585,14 @@ export default function App() {
         )}
       </main>
 
+      {/* Global Floating Audio Mini-Player (visible across tabs while Audioguía plays) */}
+      <FloatingAudioMiniPlayer
+        activeTab={activeTab}
+        onOpenAudioGuide={() => handleTabChange('freetour')}
+      />
+
       {/* Fixed Bottom Navigation for Mobile Devices */}
       <MobileBottomNav activeTab={activeTab} setActiveTab={handleTabChange} />
-
-      {/* Redesigned Style 2B Travel Utility Footer */}
-      <Footer
-        selectedCountry={selectedCountry}
-        destinationTime={destinationTime}
-        spainTime={spainTime}
-        onOpenCountryModal={() => setIsCountryModalOpen(true)}
-        onOpenEmergencyModal={() => setIsEmergencyModalOpen(true)}
-      />
     </div>
   );
 }

@@ -16,9 +16,11 @@ import {
   Loader2,
   ChevronDown,
   ExternalLink,
+  Heart,
 } from 'lucide-react';
 import {
   RestaurantItem,
+  RestaurantScoreBreakdown,
   BudgetPreference,
   CuisineFilterType,
   ExchangeRatesData,
@@ -42,6 +44,21 @@ import {
 } from '../utils/restaurantAlgorithm';
 import { checkRestaurantOpenStatus } from '../utils/openingHours';
 import { useScrollLock } from '../hooks/useScrollLock';
+import {
+  HotelCardData,
+  getSavedHotelCard,
+  subscribeHotelCard,
+} from '../utils/hotelStorage';
+import {
+  ActiveAllergySummary,
+  getActiveAllergySummary,
+  subscribeAllergyProfile,
+} from '../utils/allergyProfileStorage';
+import {
+  getFavoriteRestaurantIds,
+  toggleFavoriteRestaurantId,
+  subscribeFavoriteRestaurants,
+} from '../utils/restaurantFavorites';
 import { RestaurantMap } from './RestaurantMap';
 import { RestaurantMenuModal } from './RestaurantMenuModal';
 import { CitySelectionModal } from './CitySelectionModal';
@@ -105,8 +122,32 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
   const [isLoadingLive, setIsLoadingLive] = useState<boolean>(false);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [isDietaryDetailOpen, setIsDietaryDetailOpen] = useState<boolean>(false);
+  const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
+  const [savedHotel, setSavedHotel] = useState<HotelCardData | null>(() =>
+    getSavedHotelCard(selectedCountry.code)
+  );
+  const [savedAllergies, setSavedAllergies] = useState<ActiveAllergySummary>(() =>
+    getActiveAllergySummary(selectedCountry.code)
+  );
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
+    getFavoriteRestaurantIds(selectedCountry.code)
+  );
 
   useScrollLock(Boolean(showAddToItineraryModal));
+
+  useEffect(() => {
+    setSavedHotel(getSavedHotelCard(selectedCountry.code));
+    const unsubHotel = subscribeHotelCard((h) => setSavedHotel(h), selectedCountry.code);
+    setSavedAllergies(getActiveAllergySummary(selectedCountry.code));
+    const unsubAllergy = subscribeAllergyProfile(selectedCountry.code, setSavedAllergies);
+    setFavoriteIds(getFavoriteRestaurantIds(selectedCountry.code));
+    const unsubFavs = subscribeFavoriteRestaurants(selectedCountry.code, setFavoriteIds);
+    return () => {
+      unsubHotel();
+      unsubAllergy();
+      unsubFavs();
+    };
+  }, [selectedCountry.code]);
 
   // Reset cleanly when country changes
   useEffect(() => {
@@ -116,6 +157,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
     setCuisineFilter('all');
     setBudgetPref('all');
     setOnlyOpenNow(false);
+    setOnlyFavorites(false);
     setSelectedRestaurant(null);
     setLiveRestaurants([]);
     setLiveSources([]);
@@ -163,9 +205,35 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
     [selectedCountry.timeZone]
   );
 
+  const hotelCoords = useMemo(() => {
+    if (
+      savedHotel &&
+      typeof savedHotel.lat === 'number' &&
+      typeof savedHotel.lng === 'number' &&
+      Number.isFinite(savedHotel.lat) &&
+      Number.isFinite(savedHotel.lng)
+    ) {
+      return { lat: savedHotel.lat, lng: savedHotel.lng };
+    }
+    return null;
+  }, [savedHotel]);
+
+  const effectiveProximityCoords = userCoords || hotelCoords;
+  const proximitySource: 'gps' | 'hotel' | null = userCoords ? 'gps' : hotelCoords ? 'hotel' : null;
+
+  const savedAllergyHintQuery = useMemo(() => {
+    if (savedAllergies.tags.length === 0) return '';
+    return savedAllergies.labels.join(' ');
+  }, [savedAllergies]);
+
   const dietaryAlert = useMemo(
-    () => getRestaurantDietaryAlert(selectedCountry.code, cuisineFilter, activeQuery || searchInput),
-    [selectedCountry.code, cuisineFilter, activeQuery, searchInput]
+    () =>
+      getRestaurantDietaryAlert(
+        selectedCountry.code,
+        cuisineFilter,
+        activeQuery || searchInput || savedAllergyHintQuery
+      ),
+    [selectedCountry.code, cuisineFilter, activeQuery, searchInput, savedAllergyHintQuery]
   );
 
   // Translate dropdown cuisine filter into a search hint when user selects a cuisine without typing
@@ -370,13 +438,21 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
         }
       }
 
+      if (onlyFavorites && !favoriteIds.includes(r.id)) {
+        return false;
+      }
+
       if (queryForLocalFilter && !matchesRestaurantSearchQuery(r, queryForLocalFilter)) {
         return false;
       }
       return true;
     });
 
-    const sorted = sortRestaurants(filtered, 'algorithm', budgetPref, userCoords);
+    const sorted = sortRestaurants(filtered, 'algorithm', budgetPref, {
+      userCoords: effectiveProximityCoords,
+      mealMoment: timeContext.mealMoment,
+      destHour: timeContext.destHour,
+    });
     if (effectiveTypedQuery) {
       sorted.sort((a, b) => {
         const relDiff =
@@ -396,7 +472,11 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
     cuisineFilter,
     budgetPref,
     onlyOpenNow,
-    userCoords,
+    onlyFavorites,
+    favoriteIds,
+    effectiveProximityCoords,
+    timeContext.mealMoment,
+    timeContext.destHour,
   ]);
 
   // Keep selected restaurant synced in map view
@@ -482,6 +562,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
     cuisineFilter !== 'all' ||
     budgetPref !== 'all' ||
     onlyOpenNow ||
+    onlyFavorites ||
     activeQuery.length > 0 ||
     searchInput.trim().length > 0;
 
@@ -498,12 +579,39 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
     return null;
   };
 
-  const renderRestaurantCard = (restaurant: RestaurantItem, index: number, isMapSelected = false) => {
+  const renderRestaurantCard = (
+    restaurant: RestaurantItem,
+    index: number,
+    breakdown?: RestaurantScoreBreakdown,
+    isMapSelected = false
+  ) => {
     const openInfo = getOpenLabel(restaurant);
     const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
       `${restaurant.name} ${restaurant.address || restaurant.city || selectedCountry.nameEs}`.trim()
     )}`;
     const summaryLine = restaurant.description || restaurant.mustOrderDish;
+
+    // Single subtle inline signal (never stacked pills) prioritizing tourist-trap warning > ideal time > local gem
+    const subtleSignal: { label: string; className: string; title?: string } | null =
+      breakdown?.authenticityStatus === 'tourist_trap_risk'
+        ? {
+            label: 'Posible turístico',
+            className: 'text-amber-700 dark:text-amber-400 font-medium',
+            title: breakdown.authenticityReason || 'Señales de zona o perfil turístico',
+          }
+        : breakdown?.mealMomentMatch === 'ideal'
+        ? {
+            label: 'Ideal ahora',
+            className: 'text-[#E5484D] dark:text-[#F06469] font-medium',
+            title: `Encaja con la hora actual (${timeContext.mealLabel.toLowerCase()})`,
+          }
+        : breakdown?.authenticityStatus === 'authentic_local'
+        ? {
+            label: 'Muy local',
+            className: 'text-emerald-700 dark:text-emerald-400 font-medium',
+            title: 'Perfil tradicional y buena reputación orgánica',
+          }
+        : null;
 
     return (
       <article
@@ -564,20 +672,81 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
                     <span className="truncate max-w-[160px]">{restaurant.district}</span>
                   </span>
                 )}
+                {breakdown?.distanceKm !== undefined && breakdown.distanceKm <= 25 && (
+                  <span
+                    className="inline-flex items-center gap-1.5 tabular-nums text-[#52525B] dark:text-[#A1A1AA]"
+                    title={
+                      proximitySource === 'hotel' && savedHotel
+                        ? `Distancia desde ${savedHotel.name}`
+                        : 'Distancia desde tu ubicación'
+                    }
+                  >
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {breakdown.distanceKm < 1.5
+                        ? `${Math.max(1, Math.round(breakdown.distanceKm * 13))} min${
+                            proximitySource === 'hotel' ? ' del hotel' : ''
+                          }`
+                        : `${breakdown.distanceKm.toFixed(1).replace('.', ',')} km${
+                            proximitySource === 'hotel' ? ' del hotel' : ''
+                          }`}
+                    </span>
+                  </span>
+                )}
+                {subtleSignal && (
+                  <span className="inline-flex items-center gap-1.5" title={subtleSignal.title}>
+                    <span aria-hidden="true">·</span>
+                    <span className={subtleSignal.className}>{subtleSignal.label}</span>
+                  </span>
+                )}
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                speakLocalLanguage(restaurant.nameVi || restaurant.name, selectedCountry.language.bcp47)
-              }
-              className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#E5484D] dark:hover:text-[#F06469] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              title={`Escuchar pronunciación de ${restaurant.name}`}
-              aria-label={`Escuchar pronunciación de ${restaurant.name}`}
-            >
-              <Volume2 className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = toggleFavoriteRestaurantId(selectedCountry.code, restaurant.id);
+                  setFavoriteIds(next);
+                  showToast(
+                    next.includes(restaurant.id)
+                      ? `Guardado en favoritos: ${restaurant.name}`
+                      : `Quitado de favoritos: ${restaurant.name}`
+                  );
+                }}
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  favoriteIds.includes(restaurant.id)
+                    ? 'bg-[#FFF1F2] dark:bg-[#2A1619] text-[#E5484D] dark:text-[#F06469]'
+                    : 'bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#E5484D]'
+                }`}
+                title={
+                  favoriteIds.includes(restaurant.id)
+                    ? 'Quitar de guardados'
+                    : 'Guardar restaurante para tu viaje'
+                }
+                aria-label={
+                  favoriteIds.includes(restaurant.id)
+                    ? `Quitar ${restaurant.name} de guardados`
+                    : `Guardar ${restaurant.name}`
+                }
+              >
+                <Heart
+                  className={`w-4 h-4 ${favoriteIds.includes(restaurant.id) ? 'fill-current' : ''}`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  speakLocalLanguage(restaurant.nameVi || restaurant.name, selectedCountry.language.bcp47)
+                }
+                className="w-9 h-9 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#FFF1F2] dark:hover:bg-[#2A1619] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#E5484D] dark:hover:text-[#F06469] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                title={`Escuchar pronunciación de ${restaurant.name}`}
+                aria-label={`Escuchar pronunciación de ${restaurant.name}`}
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Concise specialty / description */}
@@ -642,7 +811,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
           <p className="text-xs sm:text-sm text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
             {isLoadingLive
               ? `Buscando sitios en ${selectedCity}...`
-              : `${filteredAndScored.length} restaurantes en ${selectedCity}`}
+              : `${filteredAndScored.length} restaurantes en ${selectedCity} · Priorizados para ${timeContext.mealLabel.toLowerCase()} y locales auténticos`}
           </p>
         </div>
 
@@ -807,6 +976,21 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
             {timeContext.destTimeFormatted} · {timeContext.mealLabel}
           </button>
 
+          {favoriteIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnlyFavorites((v) => !v)}
+              className={`shrink-0 min-h-[36px] px-3 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                onlyFavorites
+                  ? 'bg-[#E5484D] text-white border-[#E5484D]'
+                  : 'bg-[#F5F5F7] dark:bg-[#232329] text-[#52525B] dark:text-[#A1A1AA] border-transparent hover:text-[#18181B] dark:hover:text-[#F4F4F5]'
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${onlyFavorites ? 'fill-current' : 'text-[#E5484D]'}`} />
+              <span>Guardados ({favoriteIds.length})</span>
+            </button>
+          )}
+
           {hasActiveFilters && (
             <button
               type="button"
@@ -814,6 +998,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
                 setCuisineFilter('all');
                 setBudgetPref('all');
                 setOnlyOpenNow(false);
+                setOnlyFavorites(false);
                 setSearchInput('');
                 setActiveQuery('');
               }}
@@ -839,7 +1024,9 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
               <ShieldAlert className="w-4 h-4 text-[#E5484D] dark:text-[#F06469] shrink-0" />
               <p className="text-xs font-semibold text-[#18181B] dark:text-[#F4F4F5] truncate">
                 {dietaryAlert
-                  ? `${dietaryAlert.headline} en ${selectedCountry.nameEs}`
+                  ? savedAllergies.labels.length > 0 && !activeQuery.trim() && !searchInput.trim()
+                    ? `Tus alergias (${savedAllergies.labels.slice(0, 2).join(', ')}) · Ingredientes ocultos en ${selectedCountry.nameEs}`
+                    : `${dietaryAlert.headline} en ${selectedCountry.nameEs}`
                   : `¿Alergias o dieta? Ficha en ${selectedCountry.language.nameEs}`}
               </p>
             </div>
@@ -902,18 +1089,20 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
             />
           </div>
 
-          {activeMapRestaurant && (
-            <div>
-              {renderRestaurantCard(
-                activeMapRestaurant,
-                Math.max(
-                  0,
-                  filteredAndScored.findIndex((e) => e.restaurant.id === activeMapRestaurant.id)
-                ),
-                true
-              )}
-            </div>
-          )}
+          {activeMapRestaurant && (() => {
+            const activeIdx = filteredAndScored.findIndex((e) => e.restaurant.id === activeMapRestaurant.id);
+            const activeEntry = activeIdx >= 0 ? filteredAndScored[activeIdx] : null;
+            return (
+              <div>
+                {renderRestaurantCard(
+                  activeMapRestaurant,
+                  Math.max(0, activeIdx),
+                  activeEntry?.breakdown,
+                  true
+                )}
+              </div>
+            );
+          })()}
         </div>
       ) : isLoadingLive && (filteredAndScored.length === 0 || (Boolean(activeQuery.trim()) && !hasFreshLiveResults)) ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -987,6 +1176,7 @@ export const RestaurantFinder: React.FC<RestaurantFinderProps> = ({
               renderRestaurantCard(
                 entry.restaurant,
                 idx,
+                entry.breakdown,
                 selectedRestaurant?.id === entry.restaurant.id
               )
             )}

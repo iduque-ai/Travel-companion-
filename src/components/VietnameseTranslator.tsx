@@ -14,6 +14,7 @@ import {
   Sliders,
   Maximize2,
   ChevronDown,
+  Camera,
 } from 'lucide-react';
 import { PhraseItem } from '../types';
 import { TRAVEL_PHRASES } from '../data/phrases';
@@ -56,6 +57,7 @@ interface VietnameseTranslatorProps {
   initialSubTab?: 'conversation' | 'phrases' | 'food' | 'allergy';
   onOpenVoiceSettings?: () => void;
   onOpenBigScreen?: (payload: BigScreenPayload) => void;
+  onOpenCameraModal?: () => void;
 }
 
 export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
@@ -64,6 +66,7 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
   initialSubTab,
   onOpenVoiceSettings,
   onOpenBigScreen,
+  onOpenCameraModal,
 }) => {
   const [subTab, setSubTab] = useState<'conversation' | 'phrases' | 'food' | 'allergy'>(() => {
     if (initialSubTab) return initialSubTab;
@@ -96,14 +99,20 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
     speakingId: string | null;
   }>({ isSpeaking: false, speakingId: null });
   const [expandedRowIds, setExpandedRowIds] = useState<Record<string, boolean>>({});
+  const [expandedDishIds, setExpandedDishIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setExpandedRowIds({});
+    setExpandedDishIds({});
     setSelectedCategory('frecuentes');
   }, [selectedCountry.code]);
 
   const togglePhraseRow = (id: string) => {
     setExpandedRowIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleDishRow = (id: string) => {
+    setExpandedDishIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   // Subscribe to speech state changes
@@ -365,18 +374,33 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
           </span>
         </div>
 
-        {onOpenVoiceSettings && (
-          <button
-            type="button"
-            onClick={onOpenVoiceSettings}
-            className="w-9 h-9 sm:w-auto sm:min-h-[36px] sm:px-3 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
-            title={`Voz ${speechSettings.gender === 'female' ? 'femenina' : 'masculina'} · ${speedLabel}`}
-            aria-label={`Ajustes de voz (${speechSettings.gender === 'female' ? 'femenina' : 'masculina'}, ${speedLabel})`}
-          >
-            <Sliders className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#E5484D] dark:text-[#F06469]" />
-            <span className="hidden sm:inline">Voz · {speedLabel}</span>
-          </button>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenCameraModal && (
+            <button
+              id="btn-open-camera-translator"
+              type="button"
+              onClick={onOpenCameraModal}
+              className="min-h-[36px] px-3 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] border border-[#FECDD3] dark:border-[#542228] hover:bg-[#FFE4E6] dark:hover:bg-[#381B1F] text-[#E5484D] dark:text-[#F06469] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              title="Traducir foto de cartel, carta o etiqueta"
+              aria-label="Traducir foto con la cámara"
+            >
+              <Camera className="w-3.5 h-3.5 shrink-0" />
+              <span>Foto</span>
+            </button>
+          )}
+          {onOpenVoiceSettings && (
+            <button
+              type="button"
+              onClick={onOpenVoiceSettings}
+              className="w-9 h-9 sm:w-auto sm:min-h-[36px] sm:px-3 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap shadow-[0_1px_2px_rgba(24,24,27,0.04)]"
+              title={`Voz ${speechSettings.gender === 'female' ? 'femenina' : 'masculina'} · ${speedLabel}`}
+              aria-label={`Ajustes de voz (${speechSettings.gender === 'female' ? 'femenina' : 'masculina'}, ${speedLabel})`}
+            >
+              <Sliders className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+              <span className="hidden sm:inline">Voz · {speedLabel}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* SINGLE-ROW 4-TAB SEGMENTED CONTROL */}
@@ -796,28 +820,42 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-            {filteredDishes.map((dish) => {
-              const isPlayingDish = speakingState.isSpeaking && speakingState.speakingId === `dish-${dish.id}`;
-              return (
-                <div
-                  key={dish.id}
-                  className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl p-4 sm:p-5 hover:border-[#D4D4DC] dark:hover:border-[#3A3A44] shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none transition-colors flex flex-col justify-between min-w-0 break-words"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="text-xs font-semibold text-[#E5484D] dark:text-[#F06469]">
-                          {dish.category} · {dish.region}
+          {filteredDishes.length > 0 && (
+            <div className="bg-white dark:bg-[#1A1A1E] border border-[#ECECF0] dark:border-[#2B2B33] rounded-2xl divide-y divide-[#F0F0F4] dark:divide-[#25252C] shadow-[0_1px_3px_rgba(24,24,27,0.04)] dark:shadow-none overflow-hidden">
+              {filteredDishes.map((dish) => {
+                const isPlayingDish = speakingState.isSpeaking && speakingState.speakingId === `dish-${dish.id}`;
+                const isExpanded = Boolean(expandedDishIds[dish.id]);
+                return (
+                  <div key={dish.id} className="min-w-0">
+                    {/* Compact Scannable Dish Row */}
+                    <div className="flex items-center gap-3 px-4 py-3 hover:bg-[#FAFAFC] dark:hover:bg-[#202026] transition-colors">
+                      <button
+                        type="button"
+                        onClick={() => toggleDishRow(dish.id)}
+                        aria-expanded={isExpanded}
+                        className="flex-1 min-w-0 text-left cursor-pointer py-0.5 focus:outline-none"
+                      >
+                        <div className="flex items-baseline gap-2 flex-wrap">
+                          <span className="text-[16px] font-bold font-display text-[#E5484D] dark:text-[#F06469] leading-snug break-words">
+                            {dish.nameVi}
+                          </span>
+                          <span className="text-[13px] font-semibold text-[#18181B] dark:text-[#F4F4F5] leading-snug break-words">
+                            {dish.nameEs}
+                          </span>
                         </div>
-                        <h3 className="text-xl font-bold text-[#18181B] dark:text-[#F4F4F5] mt-0.5 font-display">
-                          {dish.nameVi}
-                        </h3>
-                        <p className="text-[13px] font-medium text-[#63636B] dark:text-[#A1A1AA] mt-0.5">
-                          {dish.nameEs}
-                        </p>
-                      </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
+                          <span className="truncate">
+                            /{dish.phonetic}/ · {dish.category}
+                          </span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                              isExpanded ? 'rotate-180 text-[#E5484D] dark:text-[#F06469]' : ''
+                            }`}
+                          />
+                        </div>
+                      </button>
 
+                      {/* Fixed-size circular audio button (0px layout shift) */}
                       <button
                         type="button"
                         onClick={() => handleSpeak(dish.nameVi, `dish-${dish.id}`)}
@@ -837,64 +875,64 @@ export const VietnameseTranslator: React.FC<VietnameseTranslatorProps> = ({
                       </button>
                     </div>
 
-                    <div className="text-[13px] text-[#63636B] dark:text-[#A1A1AA]">
-                      <span>Pronunciación: </span>
-                      <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">{dish.phonetic}</strong>
-                    </div>
+                    {/* Expanded Dish Details Drawer */}
+                    {isExpanded && (
+                      <div className="px-4 pb-3.5 pt-2.5 bg-[#FAFAFC] dark:bg-[#16161A] border-t border-[#F0F0F4] dark:border-[#25252C] space-y-2.5">
+                        <p className="text-[13px] text-[#3F3F46] dark:text-[#D4D4D8] leading-relaxed">
+                          {dish.description}
+                        </p>
 
-                    <p className="text-[13px] sm:text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-                      {dish.description}
-                    </p>
+                        <div className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                          <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">Ingredientes: </strong>
+                          <span>{dish.ingredients.join(' · ')}</span>
+                        </div>
 
-                    <div className="text-[13px] text-[#52525B] dark:text-[#A1A1AA]">
-                      <strong className="text-[#18181B] dark:text-[#F4F4F5] font-semibold">Ingredientes: </strong>
-                      <span>{dish.ingredients.join(' · ')}</span>
-                    </div>
+                        <div className="text-xs text-[#3F3F46] dark:text-[#D4D4D8] leading-relaxed">
+                          <strong className="text-[#E5484D] dark:text-[#F06469] font-semibold">Cómo pedirlo: </strong>
+                          <span>{dish.howToOrderTip}</span>
+                        </div>
 
-                    <div className="pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] space-y-1">
-                      <div className="font-semibold text-[#E5484D] dark:text-[#F06469] text-xs">
-                        Cómo pedirlo
+                        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs text-[#63636B] dark:text-[#A1A1AA] flex items-center gap-1.5 min-w-0">
+                            <AlertCircle className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] shrink-0" />
+                            <span>
+                              {dish.dietaryNotes} · {dish.region}
+                            </span>
+                          </div>
+
+                          {onOpenBigScreen && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenBigScreen({
+                                  kind: 'dish',
+                                  kicker: 'Para mostrar al camarero',
+                                  primaryText: selectedCountry.isVietnamLegacy
+                                    ? `Cho tôi 1 ${dish.nameVi}`
+                                    : dish.nameVi,
+                                  secondaryText: `${dish.nameEs} (1 ración, por favor)`,
+                                  phonetic: dish.phonetic,
+                                  note: dish.howToOrderTip,
+                                  speakText: selectedCountry.isVietnamLegacy
+                                    ? `Cho tôi một ${dish.nameVi}, cảm ơn`
+                                    : dish.nameVi,
+                                })
+                              }
+                              className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white border border-[#FECDD3] dark:border-[#542228] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                              title="Enseñar el plato en pantalla grande al camarero"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                              <span>Pedir en grande</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-[13px] text-[#18181B] dark:text-[#F4F4F5] leading-relaxed">{dish.howToOrderTip}</p>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 pt-3 border-t border-[#F0F0F4] dark:border-[#25252C] flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="text-xs text-[#63636B] dark:text-[#A1A1AA] flex items-center gap-1.5 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469] shrink-0" />
-                      <span>{dish.dietaryNotes}</span>
-                    </div>
-
-                    {onOpenBigScreen && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenBigScreen({
-                            kind: 'dish',
-                            kicker: 'Para mostrar al camarero',
-                            primaryText: selectedCountry.isVietnamLegacy
-                              ? `Cho tôi 1 ${dish.nameVi}`
-                              : dish.nameVi,
-                            secondaryText: `${dish.nameEs} (1 ración, por favor)`,
-                            phonetic: dish.phonetic,
-                            note: dish.howToOrderTip,
-                            speakText: selectedCountry.isVietnamLegacy
-                              ? `Cho tôi một ${dish.nameVi}, cảm ơn`
-                              : dish.nameVi,
-                          })
-                        }
-                        className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#FFF1F2] dark:bg-[#2A1619] hover:bg-[#E5484D] text-[#E5484D] dark:text-[#F06469] hover:text-white border border-[#FECDD3] dark:border-[#542228] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        title="Enseñar el plato en pantalla grande al camarero"
-                      >
-                        <Maximize2 className="w-3.5 h-3.5" />
-                        <span>Pedir en grande</span>
-                      </button>
                     )}
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {filteredDishes.length === 0 && (
             <div className="text-center py-10 bg-white dark:bg-[#1A1A1E] rounded-2xl border border-[#ECECF0] dark:border-[#2B2B33] text-[#63636B] dark:text-[#A1A1AA] text-sm">

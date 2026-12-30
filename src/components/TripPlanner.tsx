@@ -37,6 +37,9 @@ import {
   CreditCard,
   TrainFront,
   Plug,
+  Users,
+  Plane,
+  Receipt,
 } from 'lucide-react';
 import {
   ItineraryPlan,
@@ -76,6 +79,8 @@ import {
   getCountrySurvivalGuide,
   getDestinationTimeContext,
 } from '../utils/travelIntelligence';
+import { CountryChecklistCard } from './CountryChecklistCard';
+import { addTravelExpense } from '../utils/expenseStorage';
 
 interface TripPlannerProps {
   ratesData: ExchangeRatesData;
@@ -87,6 +92,8 @@ interface TripPlannerProps {
   onOpenPermissionsModal?: () => void;
   onOpenHotelModal?: () => void;
   onOpenBigScreen?: (payload: BigScreenPayload) => void;
+  onOpenCloudModal?: (section?: 'backup' | 'shared') => void;
+  onOpenOfflinePackModal?: () => void;
 }
 
 export const TripPlanner: React.FC<TripPlannerProps> = ({
@@ -99,6 +106,8 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
   onOpenPermissionsModal,
   onOpenHotelModal,
   onOpenBigScreen,
+  onOpenCloudModal,
+  onOpenOfflinePackModal,
 }) => {
   const {
     plans,
@@ -198,6 +207,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     return isOnline && allowGoogleMaps ? 'google' : 'osm';
   });
   const [isPracticalGuideOpen, setIsPracticalGuideOpen] = useState<boolean>(false);
+  const [loggedTicketStopIds, setLoggedTicketStopIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setMapEngine(isOnline && allowGoogleMaps ? 'google' : 'osm');
@@ -205,6 +215,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
 
   useEffect(() => {
     setIsPracticalGuideOpen(false);
+    setLoggedTicketStopIds({});
   }, [selectedCountry.code]);
 
   // Modal states
@@ -473,7 +484,69 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
         </div>
       )}
 
-      {/* CLEAN BRIGHT 2B JOURNEY HEADER */}
+      {/* COMPACT MOBILE HEADER (keeps Mi hotel, Claves prácticas & Checklist immediately visible) */}
+      <div className="sm:hidden flex items-center justify-between gap-2 pb-1">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="font-display font-bold text-lg tracking-tight text-[#18181B] dark:text-[#F4F4F5] truncate">
+              {activePlan?.title || `Mi viaje por ${selectedCountry.nameEs}`}
+            </h1>
+            <button
+              type="button"
+              onClick={() => {
+                setNewTripTitleInput(activePlan?.title || `Mi viaje por ${selectedCountry.nameEs}`);
+                setIsEditTripTitleOpen(true);
+              }}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F4F4F5] shrink-0 cursor-pointer"
+              aria-label="Editar nombre del viaje"
+            >
+              <Edit2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-xs text-[#63636B] dark:text-[#A1A1AA] tabular-nums">
+            {tripStats.totalDays} {tripStats.totalDays === 1 ? 'día' : 'días'} · {tripStats.visitedStops}/{tripStats.totalStops} visitadas
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenOfflinePackModal && (
+            <button
+              id="btn-trip-offline-mobile"
+              type="button"
+              onClick={onOpenOfflinePackModal}
+              className="w-9 h-9 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center cursor-pointer"
+              title="Preparar para modo avión"
+              aria-label="Preparar para modo avión"
+            >
+              <Plane className="w-4 h-4 text-[#E5484D]" />
+            </button>
+          )}
+          {onOpenCloudModal && (
+            <button
+              id="btn-trip-group-mobile"
+              type="button"
+              onClick={() => onOpenCloudModal('shared')}
+              className="w-9 h-9 rounded-full bg-white dark:bg-[#1A1A1E] border border-[#E7E7EC] dark:border-[#2B2B33] text-[#18181B] dark:text-[#F4F4F5] flex items-center justify-center cursor-pointer"
+              title="Viaje compartido en grupo"
+              aria-label="Viaje compartido en grupo"
+            >
+              <Users className="w-4 h-4 text-[#63636B] dark:text-[#A1A1AA]" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsInspirationModalOpen(true)}
+            className="h-9 px-3 rounded-full bg-[#F3F3F5] dark:bg-[#232329] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+            title="Plantillas de viaje"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#E5484D]" />
+            <span>Rutas</span>
+          </button>
+        </div>
+      </div>
+
+      {/* DESKTOP / TABLET CLEAN BRIGHT 2B JOURNEY HEADER */}
+      <div className="hidden sm:block">
       <EditorialBanner
         imageSrc={countryPhotos.trip}
         imageAlt={`Paisaje editorial de viaje para planificar tu ruta en ${selectedCountry.nameEs}`}
@@ -500,6 +573,32 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
         subtitle={`Ruta diaria por ${selectedCountry.nameEs}, mapa interactivo y presupuesto de entradas`}
         actions={
           <>
+            {onOpenOfflinePackModal && (
+              <button
+                id="btn-trip-offline-desktop"
+                type="button"
+                onClick={onOpenOfflinePackModal}
+                className="min-h-[40px] px-3.5 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] border border-[#E7E7EC] dark:border-[#32323B] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                title="Preparar país para modo avión"
+              >
+                <Plane className="w-3.5 h-3.5 text-[#E5484D] dark:text-[#F06469]" />
+                <span>Modo avión</span>
+              </button>
+            )}
+
+            {onOpenCloudModal && (
+              <button
+                id="btn-trip-group-desktop"
+                type="button"
+                onClick={() => onOpenCloudModal('shared')}
+                className="min-h-[40px] px-3.5 py-2 rounded-full bg-[#F3F3F5] dark:bg-[#232329] hover:bg-[#E8E8EE] dark:hover:bg-[#2D2D35] border border-[#E7E7EC] dark:border-[#32323B] text-[#18181B] dark:text-[#F4F4F5] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                title="Compartir gastos y paradas en tiempo real con tu grupo"
+              >
+                <Users className="w-3.5 h-3.5 text-[#63636B] dark:text-[#A1A1AA]" />
+                <span>En grupo</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleExportTripToText}
@@ -581,6 +680,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
           </div>
         }
       />
+      </div>
 
       {/* COMPACT "TAKE ME TO MY HOTEL" TAXI / RIDE CARD */}
       {onOpenHotelModal && (
@@ -799,6 +899,9 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
           </div>
         )}
       </section>
+
+      {/* SMART COUNTRY CHECKLIST — PROGRESSIVE DISCLOSURE */}
+      <CountryChecklistCard selectedCountry={selectedCountry} />
 
       {/* Days Horizontal Timeline Selector */}
       <section className="space-y-2.5">
@@ -1146,10 +1249,44 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
 
                           <div className="flex items-center gap-3 mt-1.5 text-[11px] text-[#63636B] dark:text-[#A1A1AA] flex-wrap">
                             {ticketVnd > 0 ? (
-                              <span className="text-[#18181B] dark:text-[#F4F4F5] flex items-center gap-1 font-semibold tabular-nums">
-                                <Ticket className="w-3 h-3 text-[#E5484D] dark:text-[#F06469]" />
-                                {formatLocalAmount(ticketVnd)}
-                                {!sameCurrency && ` (${formatLocalToHome(ticketVnd)})`}
+                              <span className="inline-flex items-center gap-2 flex-wrap">
+                                <span className="text-[#18181B] dark:text-[#F4F4F5] flex items-center gap-1 font-semibold tabular-nums">
+                                  <Ticket className="w-3 h-3 text-[#E5484D] dark:text-[#F06469]" />
+                                  {formatLocalAmount(ticketVnd)}
+                                  {!sameCurrency && ` (${formatLocalToHome(ticketVnd)})`}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(loggedTicketStopIds[stop.id])}
+                                  onClick={() => {
+                                    addTravelExpense(
+                                      ticketVnd,
+                                      'activity',
+                                      `Entrada: ${title}`,
+                                      selectedCountry.code
+                                    );
+                                    setLoggedTicketStopIds((prev) => ({ ...prev, [stop.id]: true }));
+                                    showToast(`Gasto apuntado en Divisas: ${title}`);
+                                  }}
+                                  className={`text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                                    loggedTicketStopIds[stop.id]
+                                      ? 'text-emerald-600 dark:text-emerald-400 cursor-default'
+                                      : 'text-[#E5484D] dark:text-[#F06469] hover:underline cursor-pointer'
+                                  }`}
+                                  title="Añadir este coste al registro de gastos en Divisas"
+                                >
+                                  {loggedTicketStopIds[stop.id] ? (
+                                    <>
+                                      <Check className="w-3 h-3" />
+                                      <span>Apuntado</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Receipt className="w-3 h-3" />
+                                      <span>Apuntar gasto</span>
+                                    </>
+                                  )}
+                                </button>
                               </span>
                             ) : (
                               <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
